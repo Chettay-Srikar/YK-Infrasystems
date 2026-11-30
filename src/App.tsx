@@ -1,0 +1,70 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import { ProtectedRoute } from './components/ProtectedRoute'
+import { AdminLayout } from './components/AdminLayout'
+import { WorkerLayout } from './components/WorkerLayout'
+import { LoginPage } from './pages/LoginPage'
+import { DashboardPage } from './pages/admin/DashboardPage'
+import { CustomersPage } from './pages/admin/CustomersPage'
+import { CustomerProfilePage } from './pages/admin/CustomerProfilePage'
+import { GeneratorsPage } from './pages/admin/GeneratorsPage'
+import { ComingSoonPage } from './pages/admin/ComingSoonPage'
+import { WorkerHomePage } from './pages/worker/WorkerHomePage'
+
+function RootRedirect() {
+  const { session, profile, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <p className="text-sm text-slate-600">Loading...</p>
+      </div>
+    )
+  }
+
+  if (!session || !profile) {
+    return <Navigate to="/login" replace />
+  }
+
+  return <Navigate to={profile.role === 'admin' ? '/admin' : '/worker'} replace />
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<RootRedirect />} />
+          <Route path="/login" element={<LoginPage />} />
+
+          <Route element={<ProtectedRoute allowedRole="admin" />}>
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="customers" element={<CustomersPage />} />
+              <Route path="customers/:id" element={<CustomerProfilePage />} />
+              <Route path="generators" element={<GeneratorsPage />} />
+              <Route path="contracts" element={<ComingSoonPage title="AMC Contracts" />} />
+              <Route path="visits" element={<ComingSoonPage title="Visits" />} />
+              <Route path="quotations" element={<ComingSoonPage title="Quotations" />} />
+              <Route path="workers" element={<ComingSoonPage title="Workers" />} />
+              <Route path="invoices" element={<ComingSoonPage title="Repair Invoices" />} />
+              <Route path="payments" element={<ComingSoonPage title="Payments" />} />
+              <Route path="reports" element={<ComingSoonPage title="Reports" />} />
+              <Route path="settings" element={<ComingSoonPage title="Settings" />} />
+              <Route path="*" element={<Navigate to="/admin" replace />} />
+            </Route>
+          </Route>
+
+          <Route element={<ProtectedRoute allowedRole="worker" />}>
+            <Route path="/worker" element={<WorkerLayout />}>
+              <Route index element={<WorkerHomePage />} />
+              <Route path="*" element={<Navigate to="/worker" replace />} />
+            </Route>
+          </Route>
+
+          <Route path="*" element={<RootRedirect />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  )
+}

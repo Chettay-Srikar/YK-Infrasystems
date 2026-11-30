@@ -1,0 +1,417 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { supabase } from '../../lib/supabase'
+import type { Customer, Generator, GeneratorFormInput } from '../../types/database'
+import { CustomerFormModal } from '../../components/CustomerFormModal'
+
+const emptyGeneratorForm: GeneratorFormInput = {
+  manufacturer: '',
+  model: '',
+  kva: '',
+  serial_number: '',
+  installation_date: '',
+}
+
+function toNull(value: string): string | null {
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+export function CustomerProfilePage() {
+  const { id } = useParams<{ id: string }>()
+
+  const [customer, setCustomer] = useState<Customer | null>(null)
+  const [generators, setGenerators] = useState<Generator[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const [editOpen, setEditOpen] = useState(false)
+  const [showAddGenerator, setShowAddGenerator] = useState(false)
+  const [genForm, setGenForm] = useState<GeneratorFormInput>(emptyGeneratorForm)
+  const [genSubmitting, setGenSubmitting] = useState(false)
+  const [genError, setGenError] = useState<string | null>(null)
+
+  const fetchProfileData = useCallback(async () => {
+    if (!id) {
+      setError('Invalid customer ID.')
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    setError(null)
+
+    const [customerRes, generatorsRes] = await Promise.all([
+      supabase
+        .from('customers')
+        .select(
+          'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
+        )
+        .eq('id', id)
+        .maybeSingle(),
+      supabase
+        .from('generators')
+        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+        .eq('customer_id', id)
+        .order('installation_date', { ascending: false }),
+    ])
+
+    if (customerRes.error) {
+      setError(customerRes.error.message)
+      setCustomer(null)
+      setGenerators([])
+      setLoading(false)
+      return
+    }
+
+    if (!customerRes.data) {
+      setError('Customer not found.')
+      setCustomer(null)
+      setGenerators([])
+      setLoading(false)
+      return
+    }
+
+    if (generatorsRes.error) {
+      setError(generatorsRes.error.message)
+      setCustomer(customerRes.data as Customer)
+      setGenerators([])
+      setLoading(false)
+      return
+    }
+
+    setCustomer(customerRes.data as Customer)
+    setGenerators((generatorsRes.data ?? []) as Generator[])
+    setLoading(false)
+  }, [id])
+
+  useEffect(() => {
+    void fetchProfileData()
+  }, [fetchProfileData])
+
+  function updateGenField(field: keyof GeneratorFormInput, value: string) {
+    setGenForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  async function handleAddGenerator(e: FormEvent) {
+    e.preventDefault()
+    if (!id) return
+    setGenError(null)
+
+    let parsedKva: number | null = null
+    if (genForm.kva.trim() !== '') {
+      const n = Number(genForm.kva)
+      if (Number.isNaN(n) || n <= 0) {
+        setGenError('kVA must be a positive number.')
+        return
+      }
+      parsedKva = n
+    }
+
+    setGenSubmitting(true)
+
+    const { error: insertError } = await supabase.from('generators').insert({
+      customer_id: id,
+      manufacturer: toNull(genForm.manufacturer),
+      model: toNull(genForm.model),
+      kva: parsedKva,
+      serial_number: toNull(genForm.serial_number),
+      installation_date: toNull(genForm.installation_date),
+    })
+
+    setGenSubmitting(false)
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        setGenError('A generator with this serial number already exists.')
+      } else {
+        setGenError(insertError.message)
+      }
+      return
+    }
+
+    setGenForm(emptyGeneratorForm)
+    setShowAddGenerator(false)
+    void fetchProfileData()
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
+        <p className="text-sm text-slate-600">Loading customer profile...</p>
+      </div>
+    )
+  }
+
+  if (error || !customer) {
+    return (
+      <div className="space-y-4">
+        <Link to="/admin/customers" className="text-sm text-slate-600 hover:text-slate-900">
+          ← Back to Customers
+        </Link>
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 flex items-center justify-between gap-4">
+          <p className="text-sm text-red-700">{error || 'Customer not found.'}</p>
+          <button
+            type="button"
+            onClick={() => void fetchProfileData()}
+            className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link to="/admin/customers" className="text-sm text-slate-600 hover:text-slate-900">
+          ← Back to Customers
+        </Link>
+        <div className="mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900">{customer.name}</h2>
+            {customer.customer_code && (
+              <p className="text-sm text-slate-500">Code: {customer.customer_code}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditOpen(true)}
+            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer self-start sm:self-auto"
+          >
+            Edit Customer
+          </button>
+        </div>
+      </div>
+
+      {/* Customer Details */}
+      <section className="rounded-lg border border-slate-200 bg-white p-6">
+        <h3 className="text-base font-semibold text-slate-900 mb-4">Customer Details</h3>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Customer Code
+            </dt>
+            <dd className="mt-1 text-slate-900">{customer.customer_code || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Contact Person
+            </dt>
+            <dd className="mt-1 text-slate-900">{customer.contact_person || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Phone</dt>
+            <dd className="mt-1 text-slate-900">{customer.phone || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Email</dt>
+            <dd className="mt-1 text-slate-900">{customer.email || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">GST No</dt>
+            <dd className="mt-1 text-slate-900">{customer.gst_no || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Site Location
+            </dt>
+            <dd className="mt-1 text-slate-900">{customer.site_location || '—'}</dd>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-3">
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Address</dt>
+            <dd className="mt-1 text-slate-900">
+              {[customer.address, customer.state, customer.pincode].filter(Boolean).join(', ') ||
+                '—'}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* Generators Section */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Generators</h3>
+          <button
+            type="button"
+            onClick={() => {
+              setGenError(null)
+              setShowAddGenerator((prev) => !prev)
+            }}
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+          >
+            {showAddGenerator ? 'Cancel' : 'Add Generator'}
+          </button>
+        </div>
+
+        {showAddGenerator && (
+          <form
+            onSubmit={handleAddGenerator}
+            className="border-b border-slate-200 bg-slate-50 px-6 py-4 space-y-4"
+          >
+            {genError && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+              >
+                {genError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div>
+                <label htmlFor="manufacturer" className="block text-xs font-medium text-slate-700 mb-1">
+                  Manufacturer
+                </label>
+                <input
+                  id="manufacturer"
+                  type="text"
+                  value={genForm.manufacturer}
+                  onChange={(e) => updateGenField('manufacturer', e.target.value)}
+                  disabled={genSubmitting}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="model" className="block text-xs font-medium text-slate-700 mb-1">
+                  Model
+                </label>
+                <input
+                  id="model"
+                  type="text"
+                  value={genForm.model}
+                  onChange={(e) => updateGenField('model', e.target.value)}
+                  disabled={genSubmitting}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="kva" className="block text-xs font-medium text-slate-700 mb-1">
+                  kVA
+                </label>
+                <input
+                  id="kva"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={genForm.kva}
+                  onChange={(e) => updateGenField('kva', e.target.value)}
+                  disabled={genSubmitting}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="serial_number" className="block text-xs font-medium text-slate-700 mb-1">
+                  Serial Number
+                </label>
+                <input
+                  id="serial_number"
+                  type="text"
+                  value={genForm.serial_number}
+                  onChange={(e) => updateGenField('serial_number', e.target.value)}
+                  disabled={genSubmitting}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="installation_date" className="block text-xs font-medium text-slate-700 mb-1">
+                  Installation Date
+                </label>
+                <input
+                  id="installation_date"
+                  type="date"
+                  value={genForm.installation_date}
+                  onChange={(e) => updateGenField('installation_date', e.target.value)}
+                  disabled={genSubmitting}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={genSubmitting}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {genSubmitting ? 'Saving...' : 'Save Generator'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {generators.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No generators added for this customer yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Manufacturer</th>
+                  <th className="px-4 py-3">Model</th>
+                  <th className="px-4 py-3">kVA</th>
+                  <th className="px-4 py-3">Serial Number</th>
+                  <th className="px-4 py-3">Installation Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {generators.map((gen) => (
+                  <tr key={gen.id}>
+                    <td className="px-4 py-3 text-slate-900 font-medium">
+                      {gen.manufacturer || '—'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{gen.model || '—'}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {gen.kva !== null && gen.kva !== undefined ? gen.kva : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{gen.serial_number || '—'}</td>
+                    <td className="px-4 py-3 text-slate-700">{gen.installation_date || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* AMC Contracts (Empty section for Phase A) */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">AMC Contracts</h3>
+        </div>
+        <div className="p-6 text-center">
+          <p className="text-sm text-slate-500">Coming soon</p>
+        </div>
+      </section>
+
+      {/* Quotations (Empty section for Phase A) */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Quotations</h3>
+        </div>
+        <div className="p-6 text-center">
+          <p className="text-sm text-slate-500">Coming soon</p>
+        </div>
+      </section>
+
+      {editOpen && (
+        <CustomerFormModal
+          customer={customer}
+          onClose={() => setEditOpen(false)}
+          onSaved={(updated) => {
+            setCustomer(updated)
+            setEditOpen(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
