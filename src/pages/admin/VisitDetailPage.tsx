@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type {
@@ -7,16 +7,11 @@ import type {
   Generator,
   Profile,
   VisitReport,
+  VisitStatus,
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
-
-function formatTimestamp(ts: string | null): string {
-  if (!ts) return '—'
-  const date = new Date(ts)
-  if (Number.isNaN(date.getTime())) return ts
-  return date.toLocaleString('en-IN')
-}
+import { formatTimestampIST } from '../../lib/date'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -26,9 +21,15 @@ export function VisitDetailPage() {
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generator, setGenerator] = useState<Generator | null>(null)
   const [worker, setWorker] = useState<Profile | null>(null)
+  const [activeWorkers, setActiveWorkers] = useState<Profile[]>([])
   const [report, setReport] = useState<VisitReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const [selectedWorkerId, setSelectedWorkerId] = useState('')
+  const [assigning, setAssigning] = useState(false)
+  const [assignError, setAssignError] = useState<string | null>(null)
+  const [assignSuccess, setAssignSuccess] = useState<string | null>(null)
 
   const fetchVisitDetails = useCallback(async () => {
     if (!id) {
@@ -62,8 +63,9 @@ export function VisitDetailPage() {
 
     const v = visitData as VisitView
     setVisit(v)
+    setSelectedWorkerId(v.worker_id ?? '')
 
-    const [contractRes, reportRes, workerRes] = await Promise.all([
+    const [contractRes, reportRes, workerRes, activeWorkersRes] = await Promise.all([
       supabase.from('v_contracts').select('*').eq('id', v.contract_id).maybeSingle(),
       supabase.from('visit_reports').select('*').eq('visit_id', v.id).maybeSingle(),
       v.worker_id
@@ -73,13 +75,20 @@ export function VisitDetailPage() {
             .eq('id', v.worker_id)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      supabase
+        .from('profiles')
+        .select('id, full_name, phone, role, is_active')
+        .eq('role', 'worker')
+        .eq('is_active', true)
+        .order('full_name', { ascending: true }),
     ])
 
-    if (contractRes.error || reportRes.error || workerRes.error) {
+    if (contractRes.error || reportRes.error || workerRes.error || activeWorkersRes.error) {
       setError(
         contractRes.error?.message ||
           reportRes.error?.message ||
           workerRes.error?.message ||
+          activeWorkersRes.error?.message ||
           'Failed to load related visit details.'
       )
       setLoading(false)
@@ -90,6 +99,7 @@ export function VisitDetailPage() {
     setContract(c)
     setReport((reportRes.data as VisitReport | null) ?? null)
     setWorker((workerRes.data as Profile | null) ?? null)
+    setActiveWorkers((activeWorkersRes.data ?? []) as Profile[])
 
     if (c) {
       const [custRes, genRes] = await Promise.all([
@@ -121,6 +131,50 @@ export function VisitDetailPage() {
   useEffect(() => {
     void fetchVisitDetails()
   }, [fetchVisitDetails])
+
+  async function handleAssignWorker(e: FormEvent) {
+    e.preventDefault()
+    if (!visit || visit.status === 'completed') return
+
+    setAssignError(null)
+    setAssignSuccess(null)
+
+    const nextWorkerId = selectedWorkerId || null
+    if (nextWorkerId === visit.worker_id) {
+      return
+    }
+
+    const payload: { worker_id: string | null; status?: VisitStatus } = {
+      worker_id: nextWorkerId,
+    }
+
+    if (nextWorkerId && visit.status === 'scheduled') {
+      payload.status = 'assigned'
+    } else if (!nextWorkerId && visit.status === 'assigned') {
+      payload.status = 'scheduled'
+    }
+
+    setAssigning(true)
+
+    const { error: updateError } = await supabase
+      .from('visits')
+      .update(payload)
+      .eq('id', visit.id)
+
+    setAssigning(false)
+
+    if (updateError) {
+      setAssignError(
+        updateError.code === '42501'
+          ? 'You do not have permission to assign workers to visits.'
+          : updateError.message || 'Failed to update worker assignment.'
+      )
+      return
+    }
+
+    setAssignSuccess(nextWorkerId ? 'Worker assigned successfully.' : 'Worker unassigned.')
+    void fetchVisitDetails()
+  }
 
   if (loading) {
     return (
@@ -156,6 +210,8 @@ export function VisitDetailPage() {
           typeof item === 'string' ? item : JSON.stringify(item)
         )
       : []
+
+  const assignmentUnchanged = (selectedWorkerId || null) === visit.worker_id
 
   return (
     <div className="space-y-6">
@@ -198,7 +254,16 @@ export function VisitDetailPage() {
               Assigned Worker
             </dt>
             <dd className="mt-1 text-slate-900">
-              {worker ? worker.full_name || worker.phone || '—' : 'Unassigned'}
+              {worker ? (
+                <Link
+                  to={`/admin/workers/${worker.id}`}
+                  className="underline decoration-slate-300 hover:decoration-slate-900"
+                >
+                  {worker.full_name || worker.phone || '—'}
+                </Link>
+              ) : (
+                'Unassigned'
+              )}
             </dd>
           </div>
           <div>
@@ -211,13 +276,13 @@ export function VisitDetailPage() {
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Started At
             </dt>
-            <dd className="mt-1 text-slate-900">{formatTimestamp(visit.started_at)}</dd>
+            <dd className="mt-1 text-slate-900">{formatTimestampIST(visit.started_at)}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Completed At
             </dt>
-            <dd className="mt-1 text-slate-900">{formatTimestamp(visit.completed_at)}</dd>
+            <dd className="mt-1 text-slate-900">{formatTimestampIST(visit.completed_at)}</dd>
           </div>
           {visit.pending_reason && (
             <div className="sm:col-span-2 lg:col-span-4">
@@ -228,6 +293,79 @@ export function VisitDetailPage() {
             </div>
           )}
         </dl>
+      </section>
+
+      {/* Admin Worker Assignment */}
+      <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-3">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">Worker Assignment</h3>
+          <p className="text-xs text-slate-500">
+            Assign or reassign an active technician to this maintenance visit
+          </p>
+        </div>
+
+        {assignSuccess && (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm text-emerald-800">
+            {assignSuccess}
+          </div>
+        )}
+
+        {assignError && (
+          <div
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm text-red-700"
+          >
+            {assignError}
+          </div>
+        )}
+
+        {visit.status === 'completed' ? (
+          <p className="text-sm text-slate-600">
+            This visit is already completed and cannot be reassigned.
+          </p>
+        ) : (
+          <form onSubmit={handleAssignWorker} className="flex flex-col sm:flex-row gap-3 sm:items-end">
+            <div className="flex-1 max-w-md">
+              <label
+                htmlFor="assign_worker"
+                className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1"
+              >
+                Active Worker
+              </label>
+              <select
+                id="assign_worker"
+                value={selectedWorkerId}
+                onChange={(e) => {
+                  setSelectedWorkerId(e.target.value)
+                  setAssignSuccess(null)
+                  setAssignError(null)
+                }}
+                disabled={assigning}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+              >
+                <option value="">Unassigned</option>
+                {worker && !worker.is_active && (
+                  <option value={worker.id}>
+                    {worker.full_name || worker.phone || worker.id} (Inactive)
+                  </option>
+                )}
+                {activeWorkers.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.full_name || w.phone || w.id}
+                    {w.phone ? ` (${w.phone})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={assigning || assignmentUnchanged}
+              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {assigning ? 'Saving...' : visit.worker_id ? 'Update Assignment' : 'Assign Worker'}
+            </button>
+          </form>
+        )}
       </section>
 
       {/* Customer, Generator, Contract */}
@@ -339,7 +477,7 @@ export function VisitDetailPage() {
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
                   Submitted At
                 </dt>
-                <dd className="mt-1 text-slate-900">{formatTimestamp(report.submitted_at)}</dd>
+                <dd className="mt-1 text-slate-900">{formatTimestampIST(report.submitted_at)}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">

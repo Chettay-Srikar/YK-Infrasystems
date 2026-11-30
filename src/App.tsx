@@ -12,8 +12,12 @@ import { ContractsPage } from './pages/admin/ContractsPage'
 import { ContractDetailPage } from './pages/admin/ContractDetailPage'
 import { VisitsPage } from './pages/admin/VisitsPage'
 import { VisitDetailPage } from './pages/admin/VisitDetailPage'
+import { WorkersPage } from './pages/admin/WorkersPage'
+import { WorkerDetailPage } from './pages/admin/WorkerDetailPage'
 import { ComingSoonPage } from './pages/admin/ComingSoonPage'
 import { WorkerHomePage } from './pages/worker/WorkerHomePage'
+import { WorkerVisitsPage } from './pages/worker/WorkerVisitsPage'
+import { WorkerVisitDetailPage } from './pages/worker/WorkerVisitDetailPage'
 
 function RootRedirect() {
   const { session, profile, loading } = useAuth()
@@ -52,7 +56,8 @@ export default function App() {
               <Route path="visits" element={<VisitsPage />} />
               <Route path="visits/:id" element={<VisitDetailPage />} />
               <Route path="quotations" element={<ComingSoonPage title="Quotations" />} />
-              <Route path="workers" element={<ComingSoonPage title="Workers" />} />
+              <Route path="workers" element={<WorkersPage />} />
+              <Route path="workers/:id" element={<WorkerDetailPage />} />
               <Route path="invoices" element={<ComingSoonPage title="Repair Invoices" />} />
               <Route path="payments" element={<ComingSoonPage title="Payments" />} />
               <Route path="reports" element={<ComingSoonPage title="Reports" />} />
@@ -64,6 +69,8 @@ export default function App() {
           <Route element={<ProtectedRoute allowedRole="worker" />}>
             <Route path="/worker" element={<WorkerLayout />}>
               <Route index element={<WorkerHomePage />} />
+              <Route path="visits" element={<WorkerVisitsPage />} />
+              <Route path="visits/:id" element={<WorkerVisitDetailPage />} />
               <Route path="*" element={<Navigate to="/worker" replace />} />
             </Route>
           </Route>

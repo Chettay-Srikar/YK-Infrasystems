@@ -12,6 +12,7 @@ export interface Profile {
   phone: string | null
   role: UserRole
   is_active: boolean
+  created_at?: string
 }
 
 export interface Customer {
