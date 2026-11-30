@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import type { Customer, Generator, GeneratorFormInput } from '../../types/database'
+import type { AmcContractView, Customer, Generator, GeneratorFormInput } from '../../types/database'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
+import { ContractFormModal } from '../../components/ContractFormModal'
+import { StatusBadge } from '../../components/StatusBadge'
 
 const emptyGeneratorForm: GeneratorFormInput = {
   manufacturer: '',
@@ -22,10 +24,12 @@ export function CustomerProfilePage() {
 
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generators, setGenerators] = useState<Generator[]>([])
+  const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const [editOpen, setEditOpen] = useState(false)
+  const [contractModalOpen, setContractModalOpen] = useState(false)
   const [showAddGenerator, setShowAddGenerator] = useState(false)
   const [genForm, setGenForm] = useState<GeneratorFormInput>(emptyGeneratorForm)
   const [genSubmitting, setGenSubmitting] = useState(false)
@@ -41,7 +45,7 @@ export function CustomerProfilePage() {
     setLoading(true)
     setError(null)
 
-    const [customerRes, generatorsRes] = await Promise.all([
+    const [customerRes, generatorsRes, contractsRes] = await Promise.all([
       supabase
         .from('customers')
         .select(
@@ -54,12 +58,18 @@ export function CustomerProfilePage() {
         .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
         .eq('customer_id', id)
         .order('installation_date', { ascending: false }),
+      supabase
+        .from('v_contracts')
+        .select('*')
+        .eq('customer_id', id)
+        .order('start_date', { ascending: false }),
     ])
 
     if (customerRes.error) {
       setError(customerRes.error.message)
       setCustomer(null)
       setGenerators([])
+      setContracts([])
       setLoading(false)
       return
     }
@@ -68,20 +78,23 @@ export function CustomerProfilePage() {
       setError('Customer not found.')
       setCustomer(null)
       setGenerators([])
+      setContracts([])
       setLoading(false)
       return
     }
 
-    if (generatorsRes.error) {
-      setError(generatorsRes.error.message)
+    if (generatorsRes.error || contractsRes.error) {
+      setError(generatorsRes.error?.message || contractsRes.error?.message || 'Failed to load data.')
       setCustomer(customerRes.data as Customer)
       setGenerators([])
+      setContracts([])
       setLoading(false)
       return
     }
 
     setCustomer(customerRes.data as Customer)
     setGenerators((generatorsRes.data ?? []) as Generator[])
+    setContracts((contractsRes.data ?? []) as AmcContractView[])
     setLoading(false)
   }, [id])
 
@@ -382,14 +395,64 @@ export function CustomerProfilePage() {
         )}
       </section>
 
-      {/* AMC Contracts (Empty section for Phase A) */}
+      {/* AMC Contracts */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h3 className="text-base font-semibold text-slate-900">AMC Contracts</h3>
+          <button
+            type="button"
+            onClick={() => setContractModalOpen(true)}
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+          >
+            Create Contract
+          </button>
         </div>
-        <div className="p-6 text-center">
-          <p className="text-sm text-slate-500">Coming soon</p>
-        </div>
+        {contracts.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No AMC contracts for this customer yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Contract No</th>
+                  <th className="px-4 py-3">Start Date</th>
+                  <th className="px-4 py-3">End Date</th>
+                  <th className="px-4 py-3">Visits</th>
+                  <th className="px-4 py-3">Amount</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {contracts.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      <Link
+                        to={`/admin/contracts/${c.id}`}
+                        className="underline decoration-slate-300 hover:decoration-slate-900"
+                      >
+                        {c.contract_no}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{c.start_date}</td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{c.end_date}</td>
+                    <td className="px-4 py-3 text-slate-700">{c.visits_count}</td>
+                    <td className="px-4 py-3 text-slate-900 whitespace-nowrap">
+                      {Number(c.amount).toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={c.effective_status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Quotations (Empty section for Phase A) */}
@@ -409,6 +472,17 @@ export function CustomerProfilePage() {
           onSaved={(updated) => {
             setCustomer(updated)
             setEditOpen(false)
+          }}
+        />
+      )}
+
+      {contractModalOpen && (
+        <ContractFormModal
+          initialCustomerId={customer.id}
+          onClose={() => setContractModalOpen(false)}
+          onSaved={() => {
+            setContractModalOpen(false)
+            void fetchProfileData()
           }}
         />
       )}

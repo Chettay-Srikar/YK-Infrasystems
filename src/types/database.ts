@@ -1,5 +1,11 @@
 export type UserRole = 'admin' | 'worker'
 
+export type ContractStatus = 'active' | 'renewed' | 'cancelled'
+export type EffectiveContractStatus = ContractStatus | 'expiring_soon' | 'expired'
+
+export type VisitStatus = 'scheduled' | 'assigned' | 'in_progress' | 'completed' | 'pending'
+export type EffectiveVisitStatus = VisitStatus | 'overdue'
+
 export interface Profile {
   id: string
   full_name: string | null
@@ -61,4 +67,49 @@ export interface GeneratorFormInput {
   kva: string
   serial_number: string
   installation_date: string
+}
+
+export interface AmcContractView {
+  id: string
+  contract_no: string
+  customer_id: string
+  generator_id: string
+  quotation_id: string | null
+  renewed_from: string | null
+  start_date: string
+  end_date: string
+  amount: number
+  visits_count: number
+  default_worker_id: string | null
+  terms: unknown
+  status: ContractStatus
+  created_at: string
+  effective_status: EffectiveContractStatus
+  next_visit_date: string | null
+}
+
+export interface VisitView {
+  id: string
+  contract_id: string
+  visit_no: number
+  scheduled_date: string
+  worker_id: string | null
+  status: VisitStatus
+  pending_reason: string | null
+  rescheduled_from: string | null
+  started_at: string | null
+  completed_at: string | null
+  effective_status: EffectiveVisitStatus
+}
+
+export interface VisitReport {
+  id: string
+  visit_id: string
+  worker_id: string
+  remarks: string | null
+  activities: unknown
+  photo_paths: string[]
+  customer_ack_name: string | null
+  customer_signature_path: string | null
+  submitted_at: string
 }
