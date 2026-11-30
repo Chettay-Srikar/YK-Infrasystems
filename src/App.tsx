@@ -12,6 +12,10 @@ import { ContractsPage } from './pages/admin/ContractsPage'
 import { ContractDetailPage } from './pages/admin/ContractDetailPage'
 import { VisitsPage } from './pages/admin/VisitsPage'
 import { VisitDetailPage } from './pages/admin/VisitDetailPage'
+import { QuotationsPage } from './pages/admin/QuotationsPage'
+import { QuotationFormPage } from './pages/admin/QuotationFormPage'
+import { QuotationDetailPage } from './pages/admin/QuotationDetailPage'
+import { QuotationPrintPage } from './pages/admin/QuotationPrintPage'
 import { WorkersPage } from './pages/admin/WorkersPage'
 import { WorkerDetailPage } from './pages/admin/WorkerDetailPage'
 import { ComingSoonPage } from './pages/admin/ComingSoonPage'
@@ -55,7 +59,11 @@ export default function App() {
               <Route path="contracts/:id" element={<ContractDetailPage />} />
               <Route path="visits" element={<VisitsPage />} />
               <Route path="visits/:id" element={<VisitDetailPage />} />
-              <Route path="quotations" element={<ComingSoonPage title="Quotations" />} />
+              <Route path="quotations" element={<QuotationsPage />} />
+              <Route path="quotations/new" element={<QuotationFormPage />} />
+              <Route path="quotations/:id" element={<QuotationDetailPage />} />
+              <Route path="quotations/:id/edit" element={<QuotationFormPage />} />
+              <Route path="quotations/:id/pdf" element={<QuotationPrintPage />} />
               <Route path="workers" element={<WorkersPage />} />
               <Route path="workers/:id" element={<WorkerDetailPage />} />
               <Route path="invoices" element={<ComingSoonPage title="Repair Invoices" />} />

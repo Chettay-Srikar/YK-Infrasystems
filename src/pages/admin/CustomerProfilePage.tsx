@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import type { AmcContractView, Customer, Generator, GeneratorFormInput } from '../../types/database'
+import type {
+  AmcContractView,
+  Customer,
+  Generator,
+  GeneratorFormInput,
+  Quotation,
+} from '../../types/database'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
 import { ContractFormModal } from '../../components/ContractFormModal'
 import { StatusBadge } from '../../components/StatusBadge'
@@ -25,6 +31,7 @@ export function CustomerProfilePage() {
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generators, setGenerators] = useState<Generator[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
+  const [quotations, setQuotations] = useState<Quotation[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,7 +52,7 @@ export function CustomerProfilePage() {
     setLoading(true)
     setError(null)
 
-    const [customerRes, generatorsRes, contractsRes] = await Promise.all([
+    const [customerRes, generatorsRes, contractsRes, quotationsRes] = await Promise.all([
       supabase
         .from('customers')
         .select(
@@ -63,6 +70,12 @@ export function CustomerProfilePage() {
         .select('*')
         .eq('customer_id', id)
         .order('start_date', { ascending: false }),
+      supabase
+        .from('quotations')
+        .select('*')
+        .eq('customer_id', id)
+        .order('quote_date', { ascending: false })
+        .order('created_at', { ascending: false }),
     ])
 
     if (customerRes.error) {
@@ -70,6 +83,7 @@ export function CustomerProfilePage() {
       setCustomer(null)
       setGenerators([])
       setContracts([])
+      setQuotations([])
       setLoading(false)
       return
     }
@@ -79,15 +93,22 @@ export function CustomerProfilePage() {
       setCustomer(null)
       setGenerators([])
       setContracts([])
+      setQuotations([])
       setLoading(false)
       return
     }
 
-    if (generatorsRes.error || contractsRes.error) {
-      setError(generatorsRes.error?.message || contractsRes.error?.message || 'Failed to load data.')
+    if (generatorsRes.error || contractsRes.error || quotationsRes.error) {
+      setError(
+        generatorsRes.error?.message ||
+          contractsRes.error?.message ||
+          quotationsRes.error?.message ||
+          'Failed to load data.'
+      )
       setCustomer(customerRes.data as Customer)
       setGenerators([])
       setContracts([])
+      setQuotations([])
       setLoading(false)
       return
     }
@@ -95,6 +116,7 @@ export function CustomerProfilePage() {
     setCustomer(customerRes.data as Customer)
     setGenerators((generatorsRes.data ?? []) as Generator[])
     setContracts((contractsRes.data ?? []) as AmcContractView[])
+    setQuotations((quotationsRes.data ?? []) as Quotation[])
     setLoading(false)
   }, [id])
 
@@ -455,14 +477,81 @@ export function CustomerProfilePage() {
         )}
       </section>
 
-      {/* Quotations (Empty section for Phase A) */}
+      {/* Quotations */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h3 className="text-base font-semibold text-slate-900">Quotations</h3>
+          <Link
+            to={`/admin/quotations/new?customerId=${customer.id}`}
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Create Quotation
+          </Link>
         </div>
-        <div className="p-6 text-center">
-          <p className="text-sm text-slate-500">Coming soon</p>
-        </div>
+        {quotations.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No quotations for this customer yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Quotation No</th>
+                  <th className="px-4 py-3">Quote Date</th>
+                  <th className="px-4 py-3">Service Period</th>
+                  <th className="px-4 py-3">Total (INR)</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {quotations.map((q) => (
+                  <tr key={q.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                      <Link
+                        to={`/admin/quotations/${q.id}`}
+                        className="underline decoration-slate-300 hover:decoration-slate-900"
+                      >
+                        {q.quotation_no}
+                      </Link>
+                      {q.version > 1 && (
+                        <span className="ml-1.5 text-xs text-slate-500">v{q.version}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{q.quote_date}</td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap text-xs">
+                      {q.start_date} to {q.end_date}
+                    </td>
+                    <td className="px-4 py-3 text-slate-900 whitespace-nowrap">
+                      {Number(q.total).toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={q.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
+                      <Link
+                        to={`/admin/quotations/${q.id}`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        View
+                      </Link>
+                      <Link
+                        to={`/admin/quotations/${q.id}/pdf`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        PDF
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {editOpen && (

@@ -6,6 +6,9 @@ export type EffectiveContractStatus = ContractStatus | 'expiring_soon' | 'expire
 export type VisitStatus = 'scheduled' | 'assigned' | 'in_progress' | 'completed' | 'pending'
 export type EffectiveVisitStatus = VisitStatus | 'overdue'
 
+export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'expired'
+export type GstType = 'intra_state' | 'inter_state'
+
 export interface Profile {
   id: string
   full_name: string | null
@@ -13,6 +16,22 @@ export interface Profile {
   role: UserRole
   is_active: boolean
   created_at?: string
+}
+
+export interface CompanySettings {
+  id: number
+  company_name: string
+  address: string
+  phone: string | null
+  gst_no: string | null
+  dealer_line: string | null
+  bank_account_no: string | null
+  bank_account_name: string | null
+  bank_name: string | null
+  bank_branch: string | null
+  bank_ifsc: string | null
+  logo_url: string | null
+  default_terms: unknown
 }
 
 export interface Customer {
@@ -68,6 +87,42 @@ export interface GeneratorFormInput {
   kva: string
   serial_number: string
   installation_date: string
+}
+
+export interface Quotation {
+  id: string
+  quotation_no: string
+  version: number
+  parent_quotation_id: string | null
+  status: QuotationStatus
+  customer_id: string
+  generator_id: string
+  quote_date: string
+  start_date: string
+  end_date: string
+  duration_months: number
+  visits_count: number
+  contact_person: string | null
+  contact_phone: string | null
+  tax_rate: number
+  gst_type: GstType
+  subtotal: number
+  cgst: number
+  sgst: number
+  igst: number
+  total: number
+  terms: unknown
+  snapshot: unknown
+  converted_contract_id: string | null
+  created_at: string
+}
+
+export interface QuotationItem {
+  id: string
+  quotation_id: string
+  sort_order: number
+  description: string
+  amount: number
 }
 
 export interface AmcContractView {

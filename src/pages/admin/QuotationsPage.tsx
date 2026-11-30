@@ -1,0 +1,437 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { supabase } from '../../lib/supabase'
+import type { Customer, Generator, Quotation, QuotationStatus } from '../../types/database'
+import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+
+const QUOTATION_STATUSES: QuotationStatus[] = ['draft', 'sent', 'approved', 'rejected', 'expired']
+
+type SortKey = 'date_desc' | 'date_asc' | 'no_asc' | 'no_desc' | 'total_desc'
+
+export function QuotationsPage() {
+  const [quotations, setQuotations] = useState<Quotation[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [generators, setGenerators] = useState<Generator[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [customerFilter, setCustomerFilter] = useState('')
+  const [sortBy, setSortBy] = useState<SortKey>('date_desc')
+
+  const [confirmApprove, setConfirmApprove] = useState<Quotation | null>(null)
+  const [approving, setApproving] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+
+    const [qRes, custRes, genRes] = await Promise.all([
+      supabase.from('quotations').select('*').order('created_at', { ascending: false }),
+      supabase.from('customers').select('id, name, customer_code').order('name', { ascending: true }),
+      supabase
+        .from('generators')
+        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date'),
+    ])
+
+    if (qRes.error || custRes.error || genRes.error) {
+      setError(
+        qRes.error?.message ||
+          custRes.error?.message ||
+          genRes.error?.message ||
+          'Failed to load quotations.'
+      )
+      setQuotations([])
+    } else {
+      setQuotations((qRes.data ?? []) as Quotation[])
+      setCustomers((custRes.data ?? []) as Customer[])
+      setGenerators((genRes.data ?? []) as Generator[])
+    }
+
+    setLoading(false)
+  }, [])
+
+  useEffect(() => {
+    void fetchData()
+  }, [fetchData])
+
+  const customerMap = useMemo(() => {
+    const map = new Map<string, Customer>()
+    for (const c of customers) map.set(c.id, c)
+    return map
+  }, [customers])
+
+  const generatorMap = useMemo(() => {
+    const map = new Map<string, Generator>()
+    for (const g of generators) map.set(g.id, g)
+    return map
+  }, [generators])
+
+  const filteredQuotations = useMemo(() => {
+    const q = search.trim().toLowerCase()
+
+    const list = quotations.filter((item) => {
+      if (statusFilter && item.status !== statusFilter) return false
+      if (customerFilter && item.customer_id !== customerFilter) return false
+
+      if (q) {
+        const cust = customerMap.get(item.customer_id)
+        const gen = generatorMap.get(item.generator_id)
+        const fields = [
+          item.quotation_no,
+          `v${item.version}`,
+          item.status,
+          cust?.name,
+          cust?.customer_code,
+          gen?.manufacturer,
+          gen?.model,
+          gen?.serial_number,
+        ]
+        if (!fields.some((f) => f && f.toLowerCase().includes(q))) return false
+      }
+
+      return true
+    })
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'date_asc':
+          return a.quote_date.localeCompare(b.quote_date)
+        case 'no_asc':
+          return a.quotation_no.localeCompare(b.quotation_no) || a.version - b.version
+        case 'no_desc':
+          return b.quotation_no.localeCompare(a.quotation_no) || b.version - a.version
+        case 'total_desc':
+          return Number(b.total) - Number(a.total)
+        case 'date_desc':
+        default:
+          return b.quote_date.localeCompare(a.quote_date) || b.created_at.localeCompare(a.created_at)
+      }
+    })
+  }, [quotations, search, statusFilter, customerFilter, sortBy, customerMap, generatorMap])
+
+  const hasActiveFilters = Boolean(search || statusFilter || customerFilter)
+
+  async function handleApprove() {
+    if (!confirmApprove || approving) return
+    setApproving(true)
+    setActionError(null)
+    setActionSuccess(null)
+
+    const { error: updateError } = await supabase
+      .from('quotations')
+      .update({ status: 'approved' })
+      .eq('id', confirmApprove.id)
+
+    setApproving(false)
+
+    if (updateError) {
+      setActionError(updateError.message || 'Failed to approve quotation.')
+      setConfirmApprove(null)
+      return
+    }
+
+    setActionSuccess(
+      `Quotation ${confirmApprove.quotation_no} (v${confirmApprove.version}) has been approved and locked.`
+    )
+    setConfirmApprove(null)
+    void fetchData()
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-900">Quotations</h2>
+          <p className="text-sm text-slate-600">
+            Create, manage, approve, and print GST quotations for AMC and generator services
+          </p>
+        </div>
+        <Link
+          to="/admin/quotations/new"
+          className="inline-flex items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 self-start sm:self-auto"
+        >
+          Create Quotation
+        </Link>
+      </div>
+
+      {actionSuccess && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 flex items-center justify-between">
+          <span>{actionSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setActionSuccess(null)}
+            className="text-xs font-medium text-emerald-700 hover:text-emerald-900 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          {actionError}
+        </div>
+      )}
+
+      {/* Search, Filter & Sort */}
+      <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search quotation no, customer, generator..."
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
+          />
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+          >
+            <option value="">All Statuses</option>
+            {QUOTATION_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {formatStatusLabel(s)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={customerFilter}
+            onChange={(e) => setCustomerFilter(e.target.value)}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+          >
+            <option value="">All Customers</option>
+            {customers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+          >
+            <option value="date_desc">Quote Date (Newest)</option>
+            <option value="date_asc">Quote Date (Oldest)</option>
+            <option value="no_desc">Quotation No (Desc)</option>
+            <option value="no_asc">Quotation No (Asc)</option>
+            <option value="total_desc">Total (High-Low)</option>
+          </select>
+        </div>
+
+        {hasActiveFilters && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setStatusFilter('')
+                setCustomerFilter('')
+              }}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
+          <p className="text-sm text-slate-600">Loading quotations...</p>
+        </div>
+      ) : error ? (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 flex items-center justify-between gap-4">
+          <p className="text-sm text-red-700">Failed to load quotations: {error}</p>
+          <button
+            type="button"
+            onClick={() => void fetchData()}
+            className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      ) : quotations.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
+          <p className="text-sm text-slate-600">No quotations found.</p>
+          <Link
+            to="/admin/quotations/new"
+            className="mt-3 inline-block rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Create your first quotation
+          </Link>
+        </div>
+      ) : filteredQuotations.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
+          <p className="text-sm text-slate-600">No quotations match the selected filters.</p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="min-w-full divide-y divide-slate-200 text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Quotation No</th>
+                <th className="px-4 py-3">Quote Date</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Generator</th>
+                <th className="px-4 py-3">Service Period</th>
+                <th className="px-4 py-3">Total (INR)</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {filteredQuotations.map((q) => {
+                const cust = customerMap.get(q.customer_id)
+                const gen = generatorMap.get(q.generator_id)
+                const isApproved = q.status === 'approved'
+                const canApprove = q.status === 'draft' || q.status === 'sent'
+
+                return (
+                  <tr key={q.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                      <Link
+                        to={`/admin/quotations/${q.id}`}
+                        className="underline decoration-slate-300 hover:decoration-slate-900"
+                      >
+                        {q.quotation_no}
+                      </Link>
+                      {q.version > 1 && (
+                        <span className="ml-1.5 text-xs text-slate-500">v{q.version}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{q.quote_date}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {cust ? (
+                        <Link to={`/admin/customers/${cust.id}`} className="hover:underline">
+                          {cust.name}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {gen
+                        ? [
+                            gen.manufacturer,
+                            gen.model,
+                            gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || '—'
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap text-xs">
+                      {q.start_date} to {q.end_date}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                      {Number(q.total).toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={q.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
+                      <Link
+                        to={`/admin/quotations/${q.id}`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        View
+                      </Link>
+                      {!isApproved && (
+                        <Link
+                          to={`/admin/quotations/${q.id}/edit`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          Edit
+                        </Link>
+                      )}
+                      <Link
+                        to={`/admin/quotations/${q.id}/pdf`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        PDF
+                      </Link>
+                      {canApprove && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionError(null)
+                            setActionSuccess(null)
+                            setConfirmApprove(q)
+                          }}
+                          className="text-emerald-700 hover:text-emerald-900 font-medium cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Approve Confirmation Dialog */}
+      {confirmApprove && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-lg p-6 space-y-4">
+            <h3 className="text-lg font-semibold text-slate-900">Approve Quotation</h3>
+            <p className="text-sm text-slate-600">
+              Approve quotation{' '}
+              <span className="font-semibold text-slate-900">
+                {confirmApprove.quotation_no} (v{confirmApprove.version})
+              </span>{' '}
+              for{' '}
+              <span className="font-semibold text-slate-900">
+                INR{' '}
+                {Number(confirmApprove.total).toLocaleString('en-IN', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+              ?
+            </p>
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-3">
+              Once approved, this quotation is permanently frozen by the database and cannot be
+              edited. Future modifications will require creating a new version.
+            </p>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={approving}
+                onClick={() => setConfirmApprove(null)}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={approving}
+                onClick={() => void handleApprove()}
+                className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                {approving ? 'Approving...' : 'Confirm Approve'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

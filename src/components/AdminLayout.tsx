@@ -19,8 +19,8 @@ export function AdminLayout() {
   const { profile, user, signOut } = useAuth()
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
-      <aside className="w-60 shrink-0 bg-white border-r border-slate-200 flex flex-col">
+    <div className="min-h-screen flex bg-slate-50 print:block print:bg-white">
+      <aside className="no-print w-60 shrink-0 bg-white border-r border-slate-200 flex flex-col">
         <div className="px-5 py-4 border-b border-slate-200">
           <h1 className="text-base font-semibold text-slate-900">YK Infra Systems</h1>
           <p className="text-xs text-slate-500">AMC Admin Portal</p>
@@ -62,7 +62,7 @@ export function AdminLayout() {
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 p-6 lg:p-8">
+      <main className="flex-1 min-w-0 p-6 lg:p-8 print:p-0">
         <Outlet />
       </main>
     </div>
