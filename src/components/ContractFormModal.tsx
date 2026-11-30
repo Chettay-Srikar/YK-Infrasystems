@@ -65,7 +65,6 @@ export function ContractFormModal({
   const [loadingRefs, setLoadingRefs] = useState(true)
   const [refError, setRefError] = useState<string | null>(null)
 
-  const [contractNo, setContractNo] = useState(contract?.contract_no ?? '')
   const [customerId, setCustomerId] = useState(contract?.customer_id ?? initialCustomerId ?? '')
   const [generatorId, setGeneratorId] = useState(contract?.generator_id ?? '')
   const [startDate, setStartDate] = useState(contract?.start_date ?? '')
@@ -176,7 +175,7 @@ export function ContractFormModal({
       return
     }
 
-    const basePayload: Record<string, unknown> = {
+    const basePayload = {
       customer_id: customerId,
       generator_id: generatorId,
       start_date: startDate,
@@ -186,11 +185,6 @@ export function ContractFormModal({
       default_worker_id: defaultWorkerId || null,
       status,
       terms: textToTerms(termsText),
-    }
-
-    const trimmedContractNo = contractNo.trim()
-    if (trimmedContractNo) {
-      basePayload.contract_no = trimmedContractNo
     }
 
     setSubmitting(true)
@@ -269,20 +263,21 @@ export function ContractFormModal({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="contract_no" className="block text-sm font-medium text-slate-700 mb-1">
-                  Contract No
-                </label>
-                <input
-                  id="contract_no"
-                  type="text"
-                  value={contractNo}
-                  onChange={(e) => setContractNo(e.target.value)}
-                  disabled={submitting}
-                  placeholder="Auto-generated if left blank (e.g. AMC-0001)"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-                />
-              </div>
+              {isEditing && contract && (
+                <div>
+                  <label htmlFor="contract_no" className="block text-sm font-medium text-slate-700 mb-1">
+                    Contract No
+                  </label>
+                  <input
+                    id="contract_no"
+                    type="text"
+                    value={contract.contract_no}
+                    readOnly
+                    disabled
+                    className="w-full rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-700 cursor-not-allowed"
+                  />
+                </div>
+              )}
 
               <div>
                 <label htmlFor="status" className="block text-sm font-medium text-slate-700 mb-1">
