@@ -1,13 +1,17 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { useNotifications } from '../context/NotificationContext'
+import { NotificationBell } from './NotificationBell'
 
 const workerNavItems = [
   { to: '/worker', label: 'Dashboard', end: true },
   { to: '/worker/visits', label: 'My Visits', end: false },
+  { to: '/worker/notifications', label: 'Alerts', end: false },
 ]
 
 export function WorkerLayout() {
   const { profile, user, signOut } = useAuth()
+  const { unreadCount } = useNotifications()
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -40,6 +44,8 @@ export function WorkerLayout() {
               ))}
             </nav>
 
+            <NotificationBell align="right" />
+
             <button
               type="button"
               onClick={() => void signOut()}
@@ -58,7 +64,7 @@ export function WorkerLayout() {
       {/* Mobile bottom navigation for easy one-handed use on site */}
       <nav
         aria-label="Mobile worker navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-2"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-3"
       >
         {workerNavItems.map((item) => (
           <NavLink
@@ -72,6 +78,7 @@ export function WorkerLayout() {
             }
           >
             {item.label}
+            {item.to === '/worker/notifications' && unreadCount > 0 ? ` (${unreadCount})` : ''}
           </NavLink>
         ))}
       </nav>

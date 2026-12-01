@@ -233,3 +233,14 @@ export interface Payment {
   notes: string | null
   recorded_by: string | null
 }
+
+export interface NotificationRecord {
+  id: string
+  user_id: string
+  type: string
+  title: string
+  body: string | null
+  link: string | null
+  is_read: boolean
+  created_at: string
+}

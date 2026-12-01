@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { useNotifications } from '../../context/NotificationContext'
 import { supabase } from '../../lib/supabase'
 import { derivePaymentSummary, formatINR } from '../../lib/currency'
 import { getCurrentMonthIST } from '../../lib/date'
@@ -15,10 +16,12 @@ interface DashboardMetrics {
   totalCollections: number
   collectionsThisMonth: number
   outstandingAmount: number
+  outstandingInvoiceCount: number
 }
 
 export function DashboardPage() {
   const { profile, user, loading: authLoading } = useAuth()
+  const { unreadCount } = useNotifications()
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null)
   const [loadingMetrics, setLoadingMetrics] = useState(true)
   const [metricsError, setMetricsError] = useState<string | null>(null)
@@ -71,6 +74,7 @@ export function DashboardPage() {
             .filter((p) => p.paid_on.startsWith(currentMonthIST))
             .reduce((sum, p) => sum + Number(p.amount ?? 0), 0) * 100
         ) / 100
+      let outstandingInvoiceCount = 0
       const outstandingAmount =
         Math.round(
           approvedInvoices.reduce((sum, inv) => {
@@ -78,6 +82,7 @@ export function DashboardPage() {
               inv.total,
               paymentsByInvoice.get(inv.id) ?? []
             )
+            if (balanceDue > 0) outstandingInvoiceCount += 1
             return sum + balanceDue
           }, 0) * 100
         ) / 100
@@ -94,6 +99,7 @@ export function DashboardPage() {
         totalCollections,
         collectionsThisMonth,
         outstandingAmount,
+        outstandingInvoiceCount,
       })
     }
 
@@ -144,6 +150,56 @@ export function DashboardPage() {
         </div>
       ) : metrics ? (
         <div className="space-y-6">
+          {/* Actionable Reminder Summary Strip */}
+          {(metrics.expiringContracts > 0 ||
+            metrics.overdueVisits > 0 ||
+            metrics.outstandingInvoiceCount > 0 ||
+            unreadCount > 0) && (
+            <section className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                  Attention Required
+                </h3>
+                <Link
+                  to="/admin/notifications"
+                  className="text-xs font-medium text-amber-900 underline"
+                >
+                  Notification Center ({unreadCount} unread) →
+                </Link>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {metrics.expiringContracts > 0 && (
+                  <Link
+                    to="/admin/contracts"
+                    className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium text-amber-900 hover:bg-amber-50"
+                  >
+                    {metrics.expiringContracts} AMC{' '}
+                    {metrics.expiringContracts === 1 ? 'contract' : 'contracts'} expiring soon
+                  </Link>
+                )}
+                {metrics.overdueVisits > 0 && (
+                  <Link
+                    to="/admin/visits"
+                    className="rounded-md border border-red-300 bg-white px-3 py-1.5 font-medium text-red-800 hover:bg-red-50"
+                  >
+                    {metrics.overdueVisits} overdue{' '}
+                    {metrics.overdueVisits === 1 ? 'visit' : 'visits'}
+                  </Link>
+                )}
+                {metrics.outstandingInvoiceCount > 0 && (
+                  <Link
+                    to="/admin/payments?tab=outstanding"
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    {metrics.outstandingInvoiceCount} outstanding{' '}
+                    {metrics.outstandingInvoiceCount === 1 ? 'invoice' : 'invoices'} requiring
+                    payment
+                  </Link>
+                )}
+              </div>
+            </section>
+          )}
+
           <section className="space-y-3">
             <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
               AMC & Service Operations

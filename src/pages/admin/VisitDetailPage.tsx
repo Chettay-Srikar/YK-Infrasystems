@@ -12,8 +12,9 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
-import { formatTimestampIST } from '../../lib/date'
+import { formatIndianDate, formatTimestampIST } from '../../lib/date'
 import { formatINR } from '../../lib/currency'
+import { createWorkerVisitNotification } from '../../lib/notifications'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -179,6 +180,28 @@ export function VisitDetailPage() {
           : updateError.message || 'Failed to update worker assignment.'
       )
       return
+    }
+
+    // Notify newly assigned worker (and previously assigned worker if reassigned)
+    const custLabel = customer?.name || 'Customer'
+    const contractLabel = contract?.contract_no || 'AMC'
+    if (nextWorkerId) {
+      await createWorkerVisitNotification({
+        workerId: nextWorkerId,
+        type: 'visit_assigned',
+        title: `New Visit Assigned: ${custLabel}`,
+        body: `${contractLabel} · Visit #${visit.visit_no} scheduled for ${formatIndianDate(visit.scheduled_date)}.`,
+        visitId: visit.id,
+      })
+    }
+    if (visit.worker_id && visit.worker_id !== nextWorkerId) {
+      await createWorkerVisitNotification({
+        workerId: visit.worker_id,
+        type: 'visit_reassigned',
+        title: `Visit Reassigned: ${custLabel}`,
+        body: `${contractLabel} · Visit #${visit.visit_no} (${formatIndianDate(visit.scheduled_date)}) has been reassigned.`,
+        visitId: visit.id,
+      })
     }
 
     setAssignSuccess(nextWorkerId ? 'Worker assigned successfully.' : 'Worker unassigned.')

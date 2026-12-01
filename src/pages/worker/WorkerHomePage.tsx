@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { useNotifications } from '../../context/NotificationContext'
 import { supabase } from '../../lib/supabase'
 import { getTodayIST } from '../../lib/date'
 import type { AmcContractView, Customer, VisitView } from '../../types/database'
@@ -8,6 +9,7 @@ import { StatusBadge } from '../../components/StatusBadge'
 
 export function WorkerHomePage() {
   const { profile, user, loading: authLoading } = useAuth()
+  const { unreadCount } = useNotifications()
   const [visits, setVisits] = useState<VisitView[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -113,6 +115,18 @@ export function WorkerHomePage() {
           View All My Visits
         </Link>
       </div>
+
+      {unreadCount > 0 && (
+        <Link
+          to="/worker/notifications"
+          className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 hover:bg-blue-100"
+        >
+          <span className="font-medium">
+            You have {unreadCount} unread {unreadCount === 1 ? 'notification' : 'notifications'}
+          </span>
+          <span className="text-xs font-semibold underline">View Alerts →</span>
+        </Link>
+      )}
 
       {loading ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
