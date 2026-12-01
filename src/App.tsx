@@ -13,6 +13,7 @@ import { ContractsPage } from './pages/admin/ContractsPage'
 import { ContractDetailPage } from './pages/admin/ContractDetailPage'
 import { VisitsPage } from './pages/admin/VisitsPage'
 import { VisitDetailPage } from './pages/admin/VisitDetailPage'
+import { ServiceOperationsPage } from './pages/admin/ServiceOperationsPage'
 import { QuotationsPage } from './pages/admin/QuotationsPage'
 import { QuotationFormPage } from './pages/admin/QuotationFormPage'
 import { QuotationDetailPage } from './pages/admin/QuotationDetailPage'
@@ -68,6 +69,7 @@ export default function App() {
                 <Route path="contracts/:id" element={<ContractDetailPage />} />
                 <Route path="visits" element={<VisitsPage />} />
                 <Route path="visits/:id" element={<VisitDetailPage />} />
+                <Route path="service-operations" element={<ServiceOperationsPage />} />
                 <Route path="quotations" element={<QuotationsPage />} />
                 <Route path="quotations/new" element={<QuotationFormPage />} />
                 <Route path="quotations/:id" element={<QuotationDetailPage />} />

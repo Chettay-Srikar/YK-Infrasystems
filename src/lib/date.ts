@@ -56,6 +56,15 @@ export function daysSinceDate(fromYyyyMmDd: string, toYyyyMmDd: string): number 
   return Math.floor((b - a) / (1000 * 60 * 60 * 24))
 }
 
+export function addDaysYmd(yyyyMmDd: string, days: number): string {
+  const ms = Date.parse(`${yyyyMmDd}T00:00:00Z`)
+  if (Number.isNaN(ms)) return yyyyMmDd
+  const d = new Date(ms + days * 24 * 60 * 60 * 1000)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`
+}
+
 export function formatTimestampIST(ts: string | null | undefined): string {
   if (!ts) return '—'
   const date = new Date(ts)

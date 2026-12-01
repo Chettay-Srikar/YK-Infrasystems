@@ -8,6 +8,7 @@ const navItems = [
   { to: '/admin/customers', label: 'Customers', end: false },
   { to: '/admin/generators', label: 'Generators', end: false },
   { to: '/admin/contracts', label: 'AMC Contracts', end: false },
+  { to: '/admin/service-operations', label: 'Service Operations', end: false },
   { to: '/admin/visits', label: 'Visits', end: false },
   { to: '/admin/quotations', label: 'Quotations', end: false },
   { to: '/admin/workers', label: 'Workers', end: false },

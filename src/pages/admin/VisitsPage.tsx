@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { formatIndianDate, getTodayIST, toISTDateString } from '../../lib/date'
+import { createWorkerVisitNotification } from '../../lib/notifications'
 import type {
   AmcContractView,
   Customer,
   EffectiveVisitStatus,
   Generator,
   Profile,
+  VisitReport,
+  VisitStatus,
   VisitView,
 } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+import {
+  evaluateVisitReport,
+  exportOperationsVisitsCSV,
+  formatGeneratorLabel,
+  type EnrichedVisit,
+} from '../../components/operations/operationsTypes'
 
 const EFFECTIVE_VISIT_STATUSES: EffectiveVisitStatus[] = [
   'overdue',
@@ -21,50 +31,101 @@ const EFFECTIVE_VISIT_STATUSES: EffectiveVisitStatus[] = [
 ]
 
 export function VisitsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+
   const [visits, setVisits] = useState<VisitView[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
   const [workers, setWorkers] = useState<Profile[]>([])
+  const [reports, setReports] = useState<VisitReport[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [customerFilter, setCustomerFilter] = useState('')
-  const [contractFilter, setContractFilter] = useState('')
-  const [workerFilter, setWorkerFilter] = useState('')
-  const [dateFrom, setDateFrom] = useState('')
-  const [dateTo, setDateTo] = useState('')
+  // Filters synchronized with URL query params (for KPI card deep-linking & compatibility)
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '')
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') ?? '')
+  const [customerFilter, setCustomerFilter] = useState(() => searchParams.get('customer') ?? '')
+  const [generatorFilter, setGeneratorFilter] = useState(() => searchParams.get('generator') ?? '')
+  const [contractFilter, setContractFilter] = useState(() => searchParams.get('contract') ?? '')
+  const [workerFilter, setWorkerFilter] = useState(() => searchParams.get('worker') ?? '')
+  const [dateFrom, setDateFrom] = useState(() => searchParams.get('dateFrom') ?? '')
+  const [dateTo, setDateTo] = useState(() => searchParams.get('dateTo') ?? '')
+  const [completedDate, setCompletedDate] = useState(() => searchParams.get('completedDate') ?? '')
+  const [awaitingOnly, setAwaitingOnly] = useState(() => searchParams.get('awaiting') === '1')
+
+  // Bulk assignment state (eligible non-completed visits only)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkWorkerId, setBulkWorkerId] = useState<string>('')
+  const [bulkConfirmMode, setBulkConfirmMode] = useState<'assign' | 'unassign' | null>(null)
+  const [bulkSaving, setBulkSaving] = useState(false)
+  const [bulkSuccess, setBulkSuccess] = useState<string | null>(null)
+  const [bulkError, setBulkError] = useState<string | null>(null)
+
+  // Sync URL params if navigated here with new query string
+  useEffect(() => {
+    setSearch(searchParams.get('q') ?? '')
+    setStatusFilter(searchParams.get('status') ?? '')
+    setCustomerFilter(searchParams.get('customer') ?? '')
+    setGeneratorFilter(searchParams.get('generator') ?? '')
+    setContractFilter(searchParams.get('contract') ?? '')
+    setWorkerFilter(searchParams.get('worker') ?? '')
+    setDateFrom(searchParams.get('dateFrom') ?? '')
+    setDateTo(searchParams.get('dateTo') ?? '')
+    setCompletedDate(searchParams.get('completedDate') ?? '')
+    setAwaitingOnly(searchParams.get('awaiting') === '1')
+  }, [searchParams])
+
+  const updateUrlParams = useCallback(
+    (updates: Record<string, string | null>) => {
+      const next = new URLSearchParams(searchParams)
+      for (const [k, v] of Object.entries(updates)) {
+        if (v && v.length > 0) {
+          next.set(k, v)
+        } else {
+          next.delete(k)
+        }
+      }
+      setSearchParams(next, { replace: true })
+    },
+    [searchParams, setSearchParams]
+  )
 
   const fetchData = useCallback(async () => {
     setLoading(true)
     setError(null)
 
-    const [visitsRes, contractsRes, customersRes, generatorsRes, workersRes] = await Promise.all([
-      supabase
-        .from('v_visits')
-        .select('*')
-        .order('scheduled_date', { ascending: true })
-        .order('visit_no', { ascending: true }),
-      supabase.from('v_contracts').select('*').order('contract_no', { ascending: true }),
-      supabase.from('customers').select('id, name, customer_code').order('name', { ascending: true }),
-      supabase
-        .from('generators')
-        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date'),
-      supabase
-        .from('profiles')
-        .select('id, full_name, phone, role, is_active')
-        .eq('role', 'worker')
-        .order('full_name', { ascending: true }),
-    ])
+    const [visitsRes, contractsRes, customersRes, generatorsRes, workersRes, reportsRes] =
+      await Promise.all([
+        supabase
+          .from('v_visits')
+          .select('*')
+          .order('scheduled_date', { ascending: true })
+          .order('visit_no', { ascending: true }),
+        supabase.from('v_contracts').select('*').order('contract_no', { ascending: true }),
+        supabase
+          .from('customers')
+          .select('id, name, customer_code, site_location')
+          .order('name', { ascending: true }),
+        supabase
+          .from('generators')
+          .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+          .order('manufacturer', { ascending: true }),
+        supabase
+          .from('profiles')
+          .select('id, full_name, phone, role, is_active')
+          .eq('role', 'worker')
+          .order('full_name', { ascending: true }),
+        supabase.from('visit_reports').select('*'),
+      ])
 
     if (
       visitsRes.error ||
       contractsRes.error ||
       customersRes.error ||
       generatorsRes.error ||
-      workersRes.error
+      workersRes.error ||
+      reportsRes.error
     ) {
       setError(
         visitsRes.error?.message ||
@@ -72,6 +133,7 @@ export function VisitsPage() {
           customersRes.error?.message ||
           generatorsRes.error?.message ||
           workersRes.error?.message ||
+          reportsRes.error?.message ||
           'Failed to load visits.'
       )
       setVisits([])
@@ -81,6 +143,7 @@ export function VisitsPage() {
       setCustomers((customersRes.data ?? []) as Customer[])
       setGenerators((generatorsRes.data ?? []) as Generator[])
       setWorkers((workersRes.data ?? []) as Profile[])
+      setReports((reportsRes.data ?? []) as VisitReport[])
     }
 
     setLoading(false)
@@ -90,41 +153,70 @@ export function VisitsPage() {
     void fetchData()
   }, [fetchData])
 
-  const contractMap = useMemo(() => {
-    const map = new Map<string, AmcContractView>()
-    for (const c of contracts) map.set(c.id, c)
-    return map
-  }, [contracts])
+  const activeWorkers = useMemo(() => workers.filter((w) => w.is_active), [workers])
 
-  const customerMap = useMemo(() => {
-    const map = new Map<string, Customer>()
-    for (const c of customers) map.set(c.id, c)
-    return map
-  }, [customers])
+  const enrichedVisits = useMemo<EnrichedVisit[]>(() => {
+    const contractMap = new Map<string, AmcContractView>()
+    for (const c of contracts) contractMap.set(c.id, c)
 
-  const generatorMap = useMemo(() => {
-    const map = new Map<string, Generator>()
-    for (const g of generators) map.set(g.id, g)
-    return map
-  }, [generators])
+    const customerMap = new Map<string, Customer>()
+    for (const c of customers) customerMap.set(c.id, c)
 
-  const workerMap = useMemo(() => {
-    const map = new Map<string, Profile>()
-    for (const w of workers) map.set(w.id, w)
-    return map
-  }, [workers])
+    const generatorMap = new Map<string, Generator>()
+    for (const g of generators) generatorMap.set(g.id, g)
+
+    const workerMap = new Map<string, Profile>()
+    for (const w of workers) workerMap.set(w.id, w)
+
+    const reportMap = new Map<string, VisitReport>()
+    for (const r of reports) reportMap.set(r.visit_id, r)
+
+    return visits.map((visit) => {
+      const contract = contractMap.get(visit.contract_id) ?? null
+      const customer = contract ? customerMap.get(contract.customer_id) ?? null : null
+      const generator = contract ? generatorMap.get(contract.generator_id) ?? null : null
+      const worker = visit.worker_id ? workerMap.get(visit.worker_id) ?? null : null
+      const report = reportMap.get(visit.id) ?? null
+      const { status: reportStatus, missingFields: missingReportFields } =
+        evaluateVisitReport(report)
+
+      return {
+        visit,
+        contract,
+        customer,
+        generator,
+        worker,
+        report,
+        reportStatus,
+        missingReportFields,
+      }
+    })
+  }, [visits, contracts, customers, generators, workers, reports])
+
+  const generatorOptions = useMemo(() => {
+    if (!customerFilter) return generators
+    return generators.filter((g) => g.customer_id === customerFilter)
+  }, [generators, customerFilter])
 
   const filteredVisits = useMemo(() => {
     const q = search.trim().toLowerCase()
 
-    return visits.filter((v) => {
-      const contract = contractMap.get(v.contract_id)
-      const cust = contract ? customerMap.get(contract.customer_id) : undefined
-      const gen = contract ? generatorMap.get(contract.generator_id) : undefined
-      const worker = v.worker_id ? workerMap.get(v.worker_id) : undefined
+    return enrichedVisits.filter((item) => {
+      const { visit: v, contract, customer: cust, generator: gen, worker } = item
 
       if (statusFilter && v.effective_status !== statusFilter) return false
+      if (awaitingOnly && v.effective_status === 'completed') return false
+      if (completedDate) {
+        if (
+          v.effective_status !== 'completed' ||
+          !v.completed_at ||
+          toISTDateString(v.completed_at) !== completedDate
+        ) {
+          return false
+        }
+      }
       if (customerFilter && contract?.customer_id !== customerFilter) return false
+      if (generatorFilter && contract?.generator_id !== generatorFilter) return false
       if (contractFilter && v.contract_id !== contractFilter) return false
       if (workerFilter === '__unassigned__' && v.worker_id !== null) return false
       if (workerFilter && workerFilter !== '__unassigned__' && v.worker_id !== workerFilter) {
@@ -153,57 +245,274 @@ export function VisitsPage() {
       return true
     })
   }, [
-    visits,
+    enrichedVisits,
     search,
     statusFilter,
+    awaitingOnly,
+    completedDate,
     customerFilter,
+    generatorFilter,
     contractFilter,
     workerFilter,
     dateFrom,
     dateTo,
-    contractMap,
-    customerMap,
-    generatorMap,
-    workerMap,
   ])
 
+  const eligibleFilteredVisits = useMemo(
+    () => filteredVisits.filter((item) => item.visit.status !== 'completed'),
+    [filteredVisits]
+  )
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+
+  const selectedItems = useMemo(
+    () => eligibleFilteredVisits.filter((item) => selectedIdSet.has(item.visit.id)),
+    [eligibleFilteredVisits, selectedIdSet]
+  )
+
+  // Live worker active workload counts for availability display
+  const activeCountByWorker = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const v of visits) {
+      if (v.worker_id && v.effective_status !== 'completed') {
+        map.set(v.worker_id, (map.get(v.worker_id) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [visits])
+
+  // Advisory same-date warning for bulk assign
+  const sameDateWarnings = useMemo(() => {
+    if (!bulkWorkerId || selectedItems.length === 0) return []
+
+    const selectedSet = new Set(selectedItems.map((i) => i.visit.id))
+    const existingByDate = new Map<string, number>()
+    for (const v of visits) {
+      if (
+        v.worker_id === bulkWorkerId &&
+        v.effective_status !== 'completed' &&
+        !selectedSet.has(v.id)
+      ) {
+        existingByDate.set(v.scheduled_date, (existingByDate.get(v.scheduled_date) ?? 0) + 1)
+      }
+    }
+
+    const selectedByDate = new Map<string, number>()
+    for (const item of selectedItems) {
+      selectedByDate.set(
+        item.visit.scheduled_date,
+        (selectedByDate.get(item.visit.scheduled_date) ?? 0) + 1
+      )
+    }
+
+    const warnings: { date: string; totalOnDate: number; existingCount: number; addingCount: number }[] =
+      []
+    for (const [date, addingCount] of selectedByDate.entries()) {
+      const existingCount = existingByDate.get(date) ?? 0
+      const totalOnDate = existingCount + addingCount
+      if (totalOnDate > 1) {
+        warnings.push({ date, totalOnDate, existingCount, addingCount })
+      }
+    }
+
+    return warnings.sort((a, b) => a.date.localeCompare(b.date))
+  }, [bulkWorkerId, selectedItems, visits])
+
   const hasActiveFilters = Boolean(
-    search || statusFilter || customerFilter || contractFilter || workerFilter || dateFrom || dateTo
+    search ||
+      statusFilter ||
+      customerFilter ||
+      generatorFilter ||
+      contractFilter ||
+      workerFilter ||
+      dateFrom ||
+      dateTo ||
+      completedDate ||
+      awaitingOnly
   )
 
   function clearFilters() {
     setSearch('')
     setStatusFilter('')
     setCustomerFilter('')
+    setGeneratorFilter('')
     setContractFilter('')
     setWorkerFilter('')
     setDateFrom('')
     setDateTo('')
+    setCompletedDate('')
+    setAwaitingOnly(false)
+    setSearchParams({}, { replace: true })
   }
+
+  function toggleSelect(visitId: string) {
+    setSelectedIds((prev) =>
+      prev.includes(visitId) ? prev.filter((id) => id !== visitId) : [...prev, visitId]
+    )
+  }
+
+  function toggleSelectAllEligible() {
+    const allEligibleIds = eligibleFilteredVisits.map((i) => i.visit.id)
+    const allSelected =
+      allEligibleIds.length > 0 && allEligibleIds.every((id) => selectedIdSet.has(id))
+    if (allSelected) {
+      setSelectedIds([])
+    } else {
+      setSelectedIds(allEligibleIds)
+    }
+  }
+
+  async function executeBulkAssignment(mode: 'assign' | 'unassign') {
+    if (selectedItems.length === 0) return
+    if (mode === 'assign' && !bulkWorkerId) return
+
+    setBulkSaving(true)
+    setBulkError(null)
+    setBulkSuccess(null)
+
+    const targetWorkerId = mode === 'assign' ? bulkWorkerId : null
+    let updatedCount = 0
+    let skippedCount = 0
+    const failedMessages: string[] = []
+
+    for (const item of selectedItems) {
+      const { visit, customer, contract } = item
+      if (visit.status === 'completed') {
+        skippedCount += 1
+        continue
+      }
+      if (visit.worker_id === targetWorkerId) {
+        skippedCount += 1
+        continue
+      }
+
+      const payload: { worker_id: string | null; status?: VisitStatus } = {
+        worker_id: targetWorkerId,
+      }
+      if (targetWorkerId && visit.status === 'scheduled') {
+        payload.status = 'assigned'
+      } else if (!targetWorkerId && visit.status === 'assigned') {
+        payload.status = 'scheduled'
+      }
+
+      const { error: updateErr } = await supabase
+        .from('visits')
+        .update(payload)
+        .eq('id', visit.id)
+
+      if (updateErr) {
+        failedMessages.push(`Visit #${visit.visit_no}: ${updateErr.message}`)
+        continue
+      }
+
+      updatedCount += 1
+
+      const custLabel = customer?.name || 'Customer'
+      const contractLabel = contract?.contract_no || 'AMC'
+      if (targetWorkerId) {
+        await createWorkerVisitNotification({
+          workerId: targetWorkerId,
+          type: 'visit_assigned',
+          title: `New Visit Assigned: ${custLabel}`,
+          body: `${contractLabel} · Visit #${visit.visit_no} scheduled for ${formatIndianDate(visit.scheduled_date)}.`,
+          visitId: visit.id,
+        })
+      }
+      if (visit.worker_id && visit.worker_id !== targetWorkerId) {
+        await createWorkerVisitNotification({
+          workerId: visit.worker_id,
+          type: 'visit_reassigned',
+          title: `Visit Reassigned: ${custLabel}`,
+          body: `${contractLabel} · Visit #${visit.visit_no} (${formatIndianDate(visit.scheduled_date)}) has been reassigned.`,
+          visitId: visit.id,
+        })
+      }
+    }
+
+    setBulkSaving(false)
+    setBulkConfirmMode(null)
+
+    if (failedMessages.length > 0) {
+      setBulkError(`Some visits failed to update: ${failedMessages.slice(0, 3).join('; ')}`)
+    }
+
+    if (updatedCount > 0) {
+      setBulkSuccess(
+        mode === 'assign'
+          ? `Assigned ${updatedCount} visit${updatedCount === 1 ? '' : 's'} successfully${
+              skippedCount > 0 ? ` (${skippedCount} unchanged)` : ''
+            }.`
+          : `Unassigned ${updatedCount} visit${updatedCount === 1 ? '' : 's'} successfully${
+              skippedCount > 0 ? ` (${skippedCount} unchanged)` : ''
+            }.`
+      )
+      setSelectedIds([])
+      setBulkWorkerId('')
+      void fetchData()
+    } else if (failedMessages.length === 0) {
+      setBulkSuccess('Selected visits already matched the requested assignment.')
+      setSelectedIds([])
+    }
+  }
+
+  function handleExportCSV() {
+    exportOperationsVisitsCSV(`visits-export-${getTodayIST()}.csv`, filteredVisits)
+  }
+
+  const allEligibleSelected =
+    eligibleFilteredVisits.length > 0 &&
+    eligibleFilteredVisits.every((item) => selectedIdSet.has(item.visit.id))
+
+  const selectedBulkWorker = activeWorkers.find((w) => w.id === bulkWorkerId) ?? null
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold text-slate-900">Visits</h2>
-        <p className="text-sm text-slate-600">
-          Scheduled maintenance visits and live status from the database
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-900">Visits</h2>
+          <p className="text-sm text-slate-600">
+            Scheduled maintenance visits, operational filters, and bulk technician assignment
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || filteredVisits.length === 0}
+            onClick={handleExportCSV}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            Export CSV ({filteredVisits.length})
+          </button>
+          <Link
+            to="/admin/service-operations"
+            className="rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Service Operations Board →
+          </Link>
+        </div>
       </div>
 
       {/* Search & Filters */}
       <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              updateUrlParams({ q: e.target.value })
+            }}
             placeholder="Search contract, customer, generator, worker..."
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
           />
 
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value)
+              updateUrlParams({ status: e.target.value })
+            }}
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
           >
             <option value="">All Statuses</option>
@@ -216,7 +525,11 @@ export function VisitsPage() {
 
           <select
             value={customerFilter}
-            onChange={(e) => setCustomerFilter(e.target.value)}
+            onChange={(e) => {
+              setCustomerFilter(e.target.value)
+              setGeneratorFilter('')
+              updateUrlParams({ customer: e.target.value, generator: null })
+            }}
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
           >
             <option value="">All Customers</option>
@@ -228,8 +541,28 @@ export function VisitsPage() {
           </select>
 
           <select
+            value={generatorFilter}
+            onChange={(e) => {
+              setGeneratorFilter(e.target.value)
+              updateUrlParams({ generator: e.target.value })
+            }}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+          >
+            <option value="">All Generators</option>
+            {generatorOptions.map((g) => (
+              <option key={g.id} value={g.id}>
+                {formatGeneratorLabel(g)}
+                {g.serial_number ? ` (${g.serial_number})` : ''}
+              </option>
+            ))}
+          </select>
+
+          <select
             value={contractFilter}
-            onChange={(e) => setContractFilter(e.target.value)}
+            onChange={(e) => {
+              setContractFilter(e.target.value)
+              updateUrlParams({ contract: e.target.value })
+            }}
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
           >
             <option value="">All Contracts</option>
@@ -242,7 +575,10 @@ export function VisitsPage() {
 
           <select
             value={workerFilter}
-            onChange={(e) => setWorkerFilter(e.target.value)}
+            onChange={(e) => {
+              setWorkerFilter(e.target.value)
+              updateUrlParams({ worker: e.target.value })
+            }}
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
           >
             <option value="">All Workers</option>
@@ -250,6 +586,7 @@ export function VisitsPage() {
             {workers.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.full_name || w.phone || w.id}
+                {!w.is_active ? ' (Inactive)' : ''}
               </option>
             ))}
           </select>
@@ -257,12 +594,15 @@ export function VisitsPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-600">
-            <label htmlFor="visit_from">Date from:</label>
+            <label htmlFor="visit_from">Scheduled from:</label>
             <input
               id="visit_from"
               type="date"
               value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
+              onChange={(e) => {
+                setDateFrom(e.target.value)
+                updateUrlParams({ dateFrom: e.target.value })
+              }}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
             />
           </div>
@@ -272,22 +612,185 @@ export function VisitsPage() {
               id="visit_to"
               type="date"
               value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
+              onChange={(e) => {
+                setDateTo(e.target.value)
+                updateUrlParams({ dateTo: e.target.value })
+              }}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = workerFilter === '__unassigned__' ? '' : '__unassigned__'
+              setWorkerFilter(next)
+              updateUrlParams({ worker: next || null })
+            }}
+            className={`rounded-full px-2.5 py-1 text-xs font-medium border cursor-pointer ${
+              workerFilter === '__unassigned__'
+                ? 'border-amber-700 bg-amber-700 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Unassigned
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = statusFilter === 'overdue' ? '' : 'overdue'
+              setStatusFilter(next)
+              updateUrlParams({ status: next || null })
+            }}
+            className={`rounded-full px-2.5 py-1 text-xs font-medium border cursor-pointer ${
+              statusFilter === 'overdue'
+                ? 'border-red-700 bg-red-700 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Overdue
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !awaitingOnly
+              setAwaitingOnly(next)
+              updateUrlParams({ awaiting: next ? '1' : null })
+            }}
+            className={`rounded-full px-2.5 py-1 text-xs font-medium border cursor-pointer ${
+              awaitingOnly
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Awaiting Completion
+          </button>
+
+          {completedDate && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+              Completed on {formatIndianDate(completedDate)}
+              <button
+                type="button"
+                onClick={() => {
+                  setCompletedDate('')
+                  updateUrlParams({ completedDate: null })
+                }}
+                className="underline cursor-pointer"
+              >
+                ×
+              </button>
+            </span>
+          )}
 
           {hasActiveFilters && (
             <button
               type="button"
               onClick={clearFilters}
-              className="ml-auto text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+              className="ml-auto text-xs font-medium text-slate-700 hover:text-slate-900 underline cursor-pointer"
             >
-              Clear filters
+              Reset Filters
             </button>
           )}
         </div>
       </div>
+
+      {bulkSuccess && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 flex items-center justify-between">
+          <span>{bulkSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setBulkSuccess(null)}
+            className="text-xs underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {bulkError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          {bulkError}
+        </div>
+      )}
+
+      {/* Bulk Assignment Toolbar (non-completed visits only) */}
+      {selectedItems.length > 0 && (
+        <div className="rounded-lg border border-slate-300 bg-slate-50 p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="text-sm font-medium text-slate-900">
+              {selectedItems.length} eligible visit{selectedItems.length === 1 ? '' : 's'} selected
+              <span className="ml-2 text-xs font-normal text-slate-500">
+                (Completed visits are automatically excluded)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Select technician for bulk assignment"
+                value={bulkWorkerId}
+                onChange={(e) => setBulkWorkerId(e.target.value)}
+                disabled={bulkSaving}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+              >
+                <option value="">Choose active technician...</option>
+                {activeWorkers.map((w) => {
+                  const load = activeCountByWorker.get(w.id) ?? 0
+                  return (
+                    <option key={w.id} value={w.id}>
+                      {w.full_name || w.phone || w.id} ({load} active)
+                    </option>
+                  )
+                })}
+              </select>
+
+              <button
+                type="button"
+                disabled={!bulkWorkerId || bulkSaving}
+                onClick={() => setBulkConfirmMode('assign')}
+                className="rounded-md bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                Assign / Reassign Selected
+              </button>
+
+              <button
+                type="button"
+                disabled={bulkSaving}
+                onClick={() => setBulkConfirmMode('unassign')}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+              >
+                Unassign Selected
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 underline px-1 cursor-pointer"
+              >
+                Clear Selection
+              </button>
+            </div>
+          </div>
+
+          {sameDateWarnings.length > 0 && selectedBulkWorker && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+              <strong>Advisory — Same-Date Workload:</strong>{' '}
+              {selectedBulkWorker.full_name || 'Selected technician'} will have multiple visits on:{' '}
+              {sameDateWarnings
+                .map(
+                  (w) =>
+                    `${formatIndianDate(w.date)} (${w.totalOnDate} total: ${w.existingCount} existing + ${w.addingCount} selected)`
+                )
+                .join('; ')}
+              . You may still proceed if intended.
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -319,6 +822,16 @@ export function VisitsPage() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
+                <th className="px-4 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all eligible non-completed visits"
+                    checked={allEligibleSelected}
+                    disabled={eligibleFilteredVisits.length === 0}
+                    onChange={toggleSelectAllEligible}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                </th>
                 <th className="px-4 py-3">Visit #</th>
                 <th className="px-4 py-3">Scheduled Date</th>
                 <th className="px-4 py-3">Customer</th>
@@ -330,19 +843,26 @@ export function VisitsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredVisits.map((visit) => {
-                const contract = contractMap.get(visit.contract_id)
-                const cust = contract ? customerMap.get(contract.customer_id) : undefined
-                const gen = contract ? generatorMap.get(contract.generator_id) : undefined
-                const worker = visit.worker_id ? workerMap.get(visit.worker_id) : undefined
-                const genLabel = gen
-                  ? [gen.manufacturer, gen.model, gen.kva ? `${gen.kva} kVA` : null]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : '—'
+              {filteredVisits.map((item) => {
+                const { visit, contract, customer: cust, generator: gen, worker } = item
+                const isCompleted = visit.status === 'completed'
+                const isChecked = selectedIdSet.has(visit.id)
 
                 return (
-                  <tr key={visit.id} className="hover:bg-slate-50">
+                  <tr
+                    key={visit.id}
+                    className={isChecked ? 'bg-slate-50' : 'hover:bg-slate-50'}
+                  >
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select Visit #${visit.visit_no}`}
+                        checked={isChecked}
+                        disabled={isCompleted}
+                        onChange={() => toggleSelect(visit.id)}
+                        className="h-4 w-4 rounded border-slate-300 disabled:opacity-30"
+                      />
+                    </td>
                     <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
                       <Link
                         to={`/admin/visits/${visit.id}`}
@@ -352,7 +872,7 @@ export function VisitsPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                      {visit.scheduled_date}
+                      {formatIndianDate(visit.scheduled_date)}
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {cust ? (
@@ -363,7 +883,7 @@ export function VisitsPage() {
                         '—'
                       )}
                     </td>
-                    <td className="px-4 py-3 text-slate-700">{genLabel || '—'}</td>
+                    <td className="px-4 py-3 text-slate-700">{formatGeneratorLabel(gen)}</td>
                     <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
                       {contract ? (
                         <Link to={`/admin/contracts/${contract.id}`} className="hover:underline">
@@ -374,7 +894,13 @@ export function VisitsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-slate-700">
-                      {worker ? worker.full_name || worker.phone || '—' : 'Unassigned'}
+                      {worker ? (
+                        <Link to={`/admin/workers/${worker.id}`} className="hover:underline">
+                          {worker.full_name || worker.phone || '—'}
+                        </Link>
+                      ) : (
+                        <span className="text-amber-700 font-medium">Unassigned</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <StatusBadge status={visit.effective_status} />
@@ -392,6 +918,69 @@ export function VisitsPage() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Confirmation Dialog for Bulk Assignment / Unassignment */}
+      {bulkConfirmMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-lg p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">
+              {bulkConfirmMode === 'assign'
+                ? 'Confirm Bulk Technician Assignment'
+                : 'Confirm Bulk Unassignment'}
+            </h3>
+            <p className="text-sm text-slate-600">
+              {bulkConfirmMode === 'assign' ? (
+                <>
+                  Assign{' '}
+                  <span className="font-semibold text-slate-900">
+                    {selectedItems.length} visit{selectedItems.length === 1 ? '' : 's'}
+                  </span>{' '}
+                  to{' '}
+                  <span className="font-semibold text-slate-900">
+                    {selectedBulkWorker?.full_name || selectedBulkWorker?.phone || 'selected technician'}
+                  </span>
+                  ? Scheduled visits will move to <strong>Assigned</strong>; in-progress and pending
+                  statuses will be preserved.
+                </>
+              ) : (
+                <>
+                  Remove assigned technicians from{' '}
+                  <span className="font-semibold text-slate-900">
+                    {selectedItems.length} visit{selectedItems.length === 1 ? '' : 's'}
+                  </span>
+                  ? Assigned visits will return to <strong>Scheduled</strong>.
+                </>
+              )}
+            </p>
+
+            {bulkConfirmMode === 'assign' && sameDateWarnings.length > 0 && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                Advisory: Same-date overlap detected on{' '}
+                {sameDateWarnings.map((w) => formatIndianDate(w.date)).join(', ')}.
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={bulkSaving}
+                onClick={() => setBulkConfirmMode(null)}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={bulkSaving}
+                onClick={() => void executeBulkAssignment(bulkConfirmMode)}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {bulkSaving ? 'Updating...' : 'Confirm'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

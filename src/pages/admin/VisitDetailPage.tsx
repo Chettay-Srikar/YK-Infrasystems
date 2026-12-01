@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type {
@@ -25,12 +25,16 @@ export function VisitDetailPage() {
   const [generator, setGenerator] = useState<Generator | null>(null)
   const [worker, setWorker] = useState<Profile | null>(null)
   const [activeWorkers, setActiveWorkers] = useState<Profile[]>([])
+  const [openVisitsForAvailability, setOpenVisitsForAvailability] = useState<
+    Pick<VisitView, 'id' | 'worker_id' | 'scheduled_date' | 'effective_status'>[]
+  >([])
   const [report, setReport] = useState<VisitReport | null>(null)
   const [linkedInvoices, setLinkedInvoices] = useState<RepairInvoice[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const [selectedWorkerId, setSelectedWorkerId] = useState('')
+  const [confirmAssignOpen, setConfirmAssignOpen] = useState(false)
   const [assigning, setAssigning] = useState(false)
   const [assignError, setAssignError] = useState<string | null>(null)
   const [assignSuccess, setAssignSuccess] = useState<string | null>(null)
@@ -69,28 +73,34 @@ export function VisitDetailPage() {
     setVisit(v)
     setSelectedWorkerId(v.worker_id ?? '')
 
-    const [contractRes, reportRes, workerRes, activeWorkersRes, invoicesRes] = await Promise.all([
-      supabase.from('v_contracts').select('*').eq('id', v.contract_id).maybeSingle(),
-      supabase.from('visit_reports').select('*').eq('visit_id', v.id).maybeSingle(),
-      v.worker_id
-        ? supabase
-            .from('profiles')
-            .select('id, full_name, phone, role, is_active')
-            .eq('id', v.worker_id)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-      supabase
-        .from('profiles')
-        .select('id, full_name, phone, role, is_active')
-        .eq('role', 'worker')
-        .eq('is_active', true)
-        .order('full_name', { ascending: true }),
-      supabase
-        .from('repair_invoices')
-        .select('*')
-        .eq('visit_id', v.id)
-        .order('created_at', { ascending: false }),
-    ])
+    const [contractRes, reportRes, workerRes, activeWorkersRes, invoicesRes, openVisitsRes] =
+      await Promise.all([
+        supabase.from('v_contracts').select('*').eq('id', v.contract_id).maybeSingle(),
+        supabase.from('visit_reports').select('*').eq('visit_id', v.id).maybeSingle(),
+        v.worker_id
+          ? supabase
+              .from('profiles')
+              .select('id, full_name, phone, role, is_active')
+              .eq('id', v.worker_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from('profiles')
+          .select('id, full_name, phone, role, is_active')
+          .eq('role', 'worker')
+          .eq('is_active', true)
+          .order('full_name', { ascending: true }),
+        supabase
+          .from('repair_invoices')
+          .select('*')
+          .eq('visit_id', v.id)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('v_visits')
+          .select('id, worker_id, scheduled_date, effective_status')
+          .neq('effective_status', 'completed')
+          .not('worker_id', 'is', null),
+      ])
 
     if (contractRes.error || reportRes.error || workerRes.error || activeWorkersRes.error) {
       setError(
@@ -110,6 +120,12 @@ export function VisitDetailPage() {
     setWorker((workerRes.data as Profile | null) ?? null)
     setActiveWorkers((activeWorkersRes.data ?? []) as Profile[])
     setLinkedInvoices((invoicesRes.data ?? []) as RepairInvoice[])
+    setOpenVisitsForAvailability(
+      (openVisitsRes.data ?? []) as Pick<
+        VisitView,
+        'id' | 'worker_id' | 'scheduled_date' | 'effective_status'
+      >[]
+    )
 
     if (c) {
       const [custRes, genRes] = await Promise.all([
@@ -142,8 +158,33 @@ export function VisitDetailPage() {
     void fetchVisitDetails()
   }, [fetchVisitDetails])
 
-  async function handleAssignWorker(e: FormEvent) {
+  const workerAvailability = useMemo(() => {
+    const activeByWorker = new Map<string, number>()
+    const sameDateByWorker = new Map<string, number>()
+    if (!visit) return { activeByWorker, sameDateByWorker }
+
+    for (const v of openVisitsForAvailability) {
+      if (!v.worker_id || v.id === visit.id) continue
+      activeByWorker.set(v.worker_id, (activeByWorker.get(v.worker_id) ?? 0) + 1)
+      if (v.scheduled_date === visit.scheduled_date) {
+        sameDateByWorker.set(v.worker_id, (sameDateByWorker.get(v.worker_id) ?? 0) + 1)
+      }
+    }
+
+    return { activeByWorker, sameDateByWorker }
+  }, [openVisitsForAvailability, visit])
+
+  function handleRequestAssign(e: FormEvent) {
     e.preventDefault()
+    if (!visit || visit.status === 'completed') return
+    const nextWorkerId = selectedWorkerId || null
+    if (nextWorkerId === visit.worker_id) return
+    setAssignError(null)
+    setAssignSuccess(null)
+    setConfirmAssignOpen(true)
+  }
+
+  async function executeAssignWorker() {
     if (!visit || visit.status === 'completed') return
 
     setAssignError(null)
@@ -151,6 +192,7 @@ export function VisitDetailPage() {
 
     const nextWorkerId = selectedWorkerId || null
     if (nextWorkerId === visit.worker_id) {
+      setConfirmAssignOpen(false)
       return
     }
 
@@ -172,6 +214,7 @@ export function VisitDetailPage() {
       .eq('id', visit.id)
 
     setAssigning(false)
+    setConfirmAssignOpen(false)
 
     if (updateError) {
       setAssignError(
@@ -356,49 +399,138 @@ export function VisitDetailPage() {
             This visit is already completed and cannot be reassigned.
           </p>
         ) : (
-          <form onSubmit={handleAssignWorker} className="flex flex-col sm:flex-row gap-3 sm:items-end">
-            <div className="flex-1 max-w-md">
-              <label
-                htmlFor="assign_worker"
-                className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1"
+          <form onSubmit={handleRequestAssign} className="space-y-3">
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+              <div className="flex-1 max-w-lg">
+                <label
+                  htmlFor="assign_worker"
+                  className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1"
+                >
+                  Active Worker (with current availability)
+                </label>
+                <select
+                  id="assign_worker"
+                  value={selectedWorkerId}
+                  onChange={(e) => {
+                    setSelectedWorkerId(e.target.value)
+                    setAssignSuccess(null)
+                    setAssignError(null)
+                  }}
+                  disabled={assigning}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+                >
+                  <option value="">Unassigned</option>
+                  {worker && !worker.is_active && (
+                    <option value={worker.id}>
+                      {worker.full_name || worker.phone || worker.id} (Inactive)
+                    </option>
+                  )}
+                  {activeWorkers.map((w) => {
+                    const activeCount = workerAvailability.activeByWorker.get(w.id) ?? 0
+                    const sameDateCount = workerAvailability.sameDateByWorker.get(w.id) ?? 0
+                    return (
+                      <option key={w.id} value={w.id}>
+                        {w.full_name || w.phone || w.id}
+                        {w.phone ? ` (${w.phone})` : ''} — {activeCount} active
+                        {sameDateCount > 0
+                          ? `, ${sameDateCount} on ${formatIndianDate(visit.scheduled_date)}`
+                          : ''}
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={assigning || assignmentUnchanged}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
-                Active Worker
-              </label>
-              <select
-                id="assign_worker"
-                value={selectedWorkerId}
-                onChange={(e) => {
-                  setSelectedWorkerId(e.target.value)
-                  setAssignSuccess(null)
-                  setAssignError(null)
-                }}
-                disabled={assigning}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              >
-                <option value="">Unassigned</option>
-                {worker && !worker.is_active && (
-                  <option value={worker.id}>
-                    {worker.full_name || worker.phone || worker.id} (Inactive)
-                  </option>
-                )}
-                {activeWorkers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.full_name || w.phone || w.id}
-                    {w.phone ? ` (${w.phone})` : ''}
-                  </option>
-                ))}
-              </select>
+                {assigning
+                  ? 'Saving...'
+                  : !selectedWorkerId
+                  ? 'Unassign Worker'
+                  : visit.worker_id
+                  ? 'Reassign Worker'
+                  : 'Assign Worker'}
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={assigning || assignmentUnchanged}
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {assigning ? 'Saving...' : visit.worker_id ? 'Update Assignment' : 'Assign Worker'}
-            </button>
+
+            {selectedWorkerId &&
+              (workerAvailability.sameDateByWorker.get(selectedWorkerId) ?? 0) > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900 max-w-lg">
+                  <strong>Advisory:</strong> This technician already has{' '}
+                  {workerAvailability.sameDateByWorker.get(selectedWorkerId)} other active visit
+                  {(workerAvailability.sameDateByWorker.get(selectedWorkerId) ?? 0) === 1
+                    ? ''
+                    : 's'}{' '}
+                  scheduled on {formatIndianDate(visit.scheduled_date)}. You can still assign if
+                  intended.
+                </div>
+              )}
           </form>
         )}
       </section>
+
+      {confirmAssignOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-lg p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">
+              {!selectedWorkerId
+                ? 'Confirm Worker Unassignment'
+                : visit.worker_id
+                ? 'Confirm Worker Reassignment'
+                : 'Confirm Worker Assignment'}
+            </h3>
+            <p className="text-sm text-slate-600">
+              {!selectedWorkerId ? (
+                <>
+                  Remove the currently assigned technician from{' '}
+                  <span className="font-semibold text-slate-900">Visit #{visit.visit_no}</span>?
+                  {visit.status === 'assigned' && ' Status will return to Scheduled.'}
+                </>
+              ) : (
+                <>
+                  Assign{' '}
+                  <span className="font-semibold text-slate-900">Visit #{visit.visit_no}</span> (
+                  {formatIndianDate(visit.scheduled_date)}) to{' '}
+                  <span className="font-semibold text-slate-900">
+                    {activeWorkers.find((w) => w.id === selectedWorkerId)?.full_name ||
+                      activeWorkers.find((w) => w.id === selectedWorkerId)?.phone ||
+                      'selected technician'}
+                  </span>
+                  ?
+                </>
+              )}
+            </p>
+            {selectedWorkerId &&
+              (workerAvailability.sameDateByWorker.get(selectedWorkerId) ?? 0) > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Advisory: Technician will have{' '}
+                  {(workerAvailability.sameDateByWorker.get(selectedWorkerId) ?? 0) + 1} active
+                  visits on {formatIndianDate(visit.scheduled_date)}.
+                </div>
+              )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={assigning}
+                onClick={() => setConfirmAssignOpen(false)}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={assigning}
+                onClick={() => void executeAssignWorker()}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {assigning ? 'Updating...' : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Customer, Generator, Contract */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
