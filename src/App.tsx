@@ -24,7 +24,7 @@ import { RepairInvoiceDetailPage } from './pages/admin/RepairInvoiceDetailPage'
 import { RepairInvoicePrintPage } from './pages/admin/RepairInvoicePrintPage'
 import { PaymentsPage } from './pages/admin/PaymentsPage'
 import { ReportsPage } from './pages/admin/ReportsPage'
-import { ComingSoonPage } from './pages/admin/ComingSoonPage'
+import { SettingsPage } from './pages/admin/SettingsPage'
 import { WorkerHomePage } from './pages/worker/WorkerHomePage'
 import { WorkerVisitsPage } from './pages/worker/WorkerVisitsPage'
 import { WorkerVisitDetailPage } from './pages/worker/WorkerVisitDetailPage'
@@ -80,7 +80,7 @@ export default function App() {
               <Route path="invoices" element={<Navigate to="/admin/repair-invoices" replace />} />
               <Route path="payments" element={<PaymentsPage />} />
               <Route path="reports" element={<ReportsPage />} />
-              <Route path="settings" element={<ComingSoonPage title="Settings" />} />
+              <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Route>
           </Route>

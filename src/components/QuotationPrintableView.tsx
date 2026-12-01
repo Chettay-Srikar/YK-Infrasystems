@@ -52,6 +52,9 @@ export function QuotationPrintableView({
             <img
               src={company.logo_url}
               alt={`${companyName} logo`}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none'
+              }}
               className="h-14 w-auto object-contain shrink-0"
             />
           )}
