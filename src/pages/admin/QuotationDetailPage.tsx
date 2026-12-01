@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import { getTodayIST } from '../../lib/date'
+import { formatIndianDate, getTodayIST } from '../../lib/date'
 import type {
+  AmcContractView,
   CompanySettings,
   Customer,
   Generator,
@@ -10,6 +11,7 @@ import type {
   QuotationItem,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { RenewContractModal } from '../../components/amc/RenewContractModal'
 
 function formatINR(value: number | string | null | undefined): string {
   const num = Number(value ?? 0)
@@ -30,6 +32,8 @@ export function QuotationDetailPage() {
   const [generator, setGenerator] = useState<Generator | null>(null)
   const [versions, setVersions] = useState<Quotation[]>([])
   const [company, setCompany] = useState<CompanySettings | null>(null)
+  const [renewableContract, setRenewableContract] = useState<AmcContractView | null>(null)
+  const [renewModalOpen, setRenewModalOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -73,7 +77,7 @@ export function QuotationDetailPage() {
     const q = qData as Quotation
     setQuotation(q)
 
-    const [itemsRes, custRes, genRes, versionsRes, companyRes] = await Promise.all([
+    const [itemsRes, custRes, genRes, versionsRes, companyRes, contractsRes] = await Promise.all([
       supabase
         .from('quotation_items')
         .select('*')
@@ -97,6 +101,15 @@ export function QuotationDetailPage() {
         .eq('quotation_no', q.quotation_no)
         .order('version', { ascending: true }),
       supabase.from('company_settings').select('*').eq('id', 1).maybeSingle(),
+      q.status === 'approved' && !q.converted_contract_id
+        ? supabase
+            .from('v_contracts')
+            .select('*')
+            .eq('customer_id', q.customer_id)
+            .eq('generator_id', q.generator_id)
+            .neq('status', 'cancelled')
+            .order('end_date', { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
     ])
 
     if (itemsRes.error || custRes.error || genRes.error) {
@@ -112,6 +125,20 @@ export function QuotationDetailPage() {
       setGenerator((genRes.data as Generator | null) ?? null)
       setVersions((versionsRes.data ?? []) as Quotation[])
       setCompany((companyRes.data as CompanySettings | null) ?? null)
+
+      const genContracts = (contractsRes.data ?? []) as AmcContractView[]
+      if (q.status === 'approved' && !q.converted_contract_id && genContracts.length > 0) {
+        const alreadyRenewedIds = new Set(
+          genContracts.map((c) => c.renewed_from).filter((x): x is string => Boolean(x))
+        )
+        const unrenewed = genContracts.filter(
+          (c) => c.status !== 'renewed' && !alreadyRenewedIds.has(c.id)
+        )
+        const preceding = unrenewed.find((c) => c.end_date < q.start_date) ?? unrenewed[0] ?? null
+        setRenewableContract(preceding)
+      } else {
+        setRenewableContract(null)
+      }
     }
 
     setLoading(false)
@@ -327,6 +354,16 @@ export function QuotationDetailPage() {
               </button>
             )}
 
+            {isApproved && !quotation.converted_contract_id && renewableContract && (
+              <button
+                type="button"
+                onClick={() => setRenewModalOpen(true)}
+                className="rounded-md bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800 cursor-pointer"
+              >
+                Convert to Renewal Contract
+              </button>
+            )}
+
             {canCreateNewVersion && (
               <button
                 type="button"
@@ -355,6 +392,28 @@ export function QuotationDetailPage() {
               View Linked Contract →
             </Link>
           )}
+        </div>
+      )}
+
+      {isApproved && !quotation.converted_contract_id && renewableContract && (
+        <div className="rounded-md border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <span>
+            Ready to renew contract{' '}
+            <Link
+              to={`/admin/contracts/${renewableContract.id}`}
+              className="font-semibold underline"
+            >
+              {renewableContract.contract_no}
+            </Link>{' '}
+            (ended {formatIndianDate(renewableContract.end_date)}) using this approved quotation.
+          </span>
+          <button
+            type="button"
+            onClick={() => setRenewModalOpen(true)}
+            className="rounded-md bg-indigo-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-800 cursor-pointer self-start sm:self-auto whitespace-nowrap"
+          >
+            Convert to Renewal Contract
+          </button>
         </div>
       )}
 
@@ -666,6 +725,20 @@ export function QuotationDetailPage() {
             </div>
           </div>
         </div>
+      )}
+      {/* Renew Contract Modal (Convert Approved Renewal Quotation) */}
+      {renewModalOpen && renewableContract && (
+        <RenewContractModal
+          oldContract={renewableContract}
+          customer={customer}
+          generator={generator}
+          preselectedQuotationId={quotation.id}
+          onClose={() => setRenewModalOpen(false)}
+          onRenewed={(newContractId) => {
+            setRenewModalOpen(false)
+            navigate(`/admin/contracts/${newContractId}`)
+          }}
+        />
       )}
     </div>
   )

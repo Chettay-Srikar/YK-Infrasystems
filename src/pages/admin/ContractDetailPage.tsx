@@ -1,20 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { formatINR } from '../../lib/currency'
+import { formatIndianDate } from '../../lib/date'
+import { createWorkerVisitNotification } from '../../lib/notifications'
 import type {
   AmcContractView,
   Customer,
   Generator,
   Profile,
+  Quotation,
   VisitView,
 } from '../../types/database'
 import { ContractFormModal } from '../../components/ContractFormModal'
+import { RenewContractModal } from '../../components/amc/RenewContractModal'
+import { RenewalComparisonCard } from '../../components/amc/RenewalComparisonCard'
+import { ContractTimeline } from '../../components/amc/ContractTimeline'
 import { StatusBadge } from '../../components/StatusBadge'
+
+function parseTerms(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((t) => String(t).trim()).filter((t) => t.length > 0)
+}
 
 export function ContractDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
 
   const [contract, setContract] = useState<AmcContractView | null>(null)
+  const [parentContract, setParentContract] = useState<AmcContractView | null>(null)
+  const [childContract, setChildContract] = useState<AmcContractView | null>(null)
+  const [linkedQuotation, setLinkedQuotation] = useState<Quotation | null>(null)
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generator, setGenerator] = useState<Generator | null>(null)
   const [workers, setWorkers] = useState<Profile[]>([])
@@ -23,10 +39,16 @@ export function ContractDetailPage() {
   const [error, setError] = useState<string | null>(null)
 
   const [editOpen, setEditOpen] = useState(false)
+  const [renewOpen, setRenewOpen] = useState(false)
   const [confirmGenerateOpen, setConfirmGenerateOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
+  // Bulk visit worker assignment
+  const [selectedVisitIds, setSelectedVisitIds] = useState<string[]>([])
+  const [bulkWorkerId, setBulkWorkerId] = useState('')
+  const [bulkAssigning, setBulkAssigning] = useState(false)
 
   const fetchContractDetails = useCallback(async () => {
     if (!id) {
@@ -61,26 +83,41 @@ export function ContractDetailPage() {
     const c = contractData as AmcContractView
     setContract(c)
 
-    const [custRes, genRes, visitsRes, workersRes] = await Promise.all([
-      supabase
-        .from('customers')
-        .select(
-          'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
-        )
-        .eq('id', c.customer_id)
-        .maybeSingle(),
-      supabase
-        .from('generators')
-        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
-        .eq('id', c.generator_id)
-        .maybeSingle(),
-      supabase
-        .from('v_visits')
-        .select('*')
-        .eq('contract_id', c.id)
-        .order('visit_no', { ascending: true }),
-      supabase.from('profiles').select('id, full_name, phone, role, is_active'),
-    ])
+    const [custRes, genRes, visitsRes, workersRes, parentRes, childRes, quoteRes] =
+      await Promise.all([
+        supabase
+          .from('customers')
+          .select(
+            'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
+          )
+          .eq('id', c.customer_id)
+          .maybeSingle(),
+        supabase
+          .from('generators')
+          .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+          .eq('id', c.generator_id)
+          .maybeSingle(),
+        supabase
+          .from('v_visits')
+          .select('*')
+          .eq('contract_id', c.id)
+          .order('visit_no', { ascending: true }),
+        supabase.from('profiles').select('id, full_name, phone, role, is_active'),
+        c.renewed_from
+          ? supabase.from('v_contracts').select('*').eq('id', c.renewed_from).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from('v_contracts')
+          .select('*')
+          .eq('renewed_from', c.id)
+          .neq('status', 'cancelled')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        c.quotation_id
+          ? supabase.from('quotations').select('*').eq('id', c.quotation_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ])
 
     if (custRes.error || genRes.error || visitsRes.error || workersRes.error) {
       setError(
@@ -95,6 +132,10 @@ export function ContractDetailPage() {
       setGenerator((genRes.data as Generator | null) ?? null)
       setVisits((visitsRes.data ?? []) as VisitView[])
       setWorkers((workersRes.data ?? []) as Profile[])
+      setParentContract((parentRes.data as AmcContractView | null) ?? null)
+      setChildContract((childRes.data as AmcContractView | null) ?? null)
+      setLinkedQuotation((quoteRes.data as Quotation | null) ?? null)
+      setSelectedVisitIds([])
     }
 
     setLoading(false)
@@ -110,15 +151,103 @@ export function ContractDetailPage() {
     return map
   }, [workers])
 
-  const visitStats = useMemo(() => {
+  const activeWorkers = useMemo(
+    () => workers.filter((w) => w.role === 'worker' && w.is_active),
+    [workers]
+  )
+
+  const serviceAnalytics = useMemo(() => {
     const total = visits.length
-    const completed = visits.filter((v) => v.effective_status === 'completed').length
+    const completedVisits = visits.filter((v) => v.effective_status === 'completed')
+    const completed = completedVisits.length
+    const pending = visits.filter((v) => v.effective_status === 'pending').length
+    const inProgress = visits.filter((v) => v.effective_status === 'in_progress').length
     const overdue = visits.filter((v) => v.effective_status === 'overdue').length
-    const pending = visits.filter(
-      (v) => v.effective_status !== 'completed' && v.effective_status !== 'overdue'
-    ).length
-    return { total, completed, pending, overdue }
+    const assigned = visits.filter((v) => v.worker_id !== null).length
+    const unassigned = visits.filter((v) => v.worker_id === null).length
+    const completionPct = total > 0 ? Math.round((completed / total) * 1000) / 10 : null
+
+    let lastCompletedDate: string | null = null
+    for (const v of completedVisits) {
+      const d = v.completed_at ? v.completed_at.slice(0, 10) : v.scheduled_date
+      if (!lastCompletedDate || d > lastCompletedDate) lastCompletedDate = d
+    }
+
+    return {
+      total,
+      completed,
+      pending,
+      inProgress,
+      overdue,
+      assigned,
+      unassigned,
+      completionPct,
+      lastCompletedDate,
+    }
   }, [visits])
+
+  const assignableVisits = useMemo(
+    () => visits.filter((v) => v.status !== 'completed'),
+    [visits]
+  )
+
+  function toggleVisitSelection(visitId: string) {
+    setSelectedVisitIds((prev) =>
+      prev.includes(visitId) ? prev.filter((x) => x !== visitId) : [...prev, visitId]
+    )
+  }
+
+  function handleSelectAllUnassigned() {
+    const ids = assignableVisits.filter((v) => !v.worker_id).map((v) => v.id)
+    setSelectedVisitIds(ids)
+  }
+
+  async function handleBulkAssignWorker() {
+    if (!contract || !bulkWorkerId || selectedVisitIds.length === 0 || bulkAssigning) return
+    setBulkAssigning(true)
+    setActionError(null)
+    setActionSuccess(null)
+
+    const targetVisits = visits.filter(
+      (v) => selectedVisitIds.includes(v.id) && v.status !== 'completed'
+    )
+
+    let failedCount = 0
+    for (const v of targetVisits) {
+      const payload: { worker_id: string; status?: VisitView['status'] } = {
+        worker_id: bulkWorkerId,
+      }
+      if (v.status === 'scheduled') {
+        payload.status = 'assigned'
+      }
+      const { error: updErr } = await supabase.from('visits').update(payload).eq('id', v.id)
+      if (updErr) {
+        failedCount += 1
+      } else {
+        await createWorkerVisitNotification({
+          workerId: bulkWorkerId,
+          type: 'visit_assigned',
+          title: `New Visit Assigned: ${customer?.name || 'Customer'}`,
+          body: `${contract.contract_no} · Visit #${v.visit_no} scheduled for ${formatIndianDate(v.scheduled_date)}.`,
+          visitId: v.id,
+        })
+      }
+    }
+
+    setBulkAssigning(false)
+    setSelectedVisitIds([])
+    setBulkWorkerId('')
+
+    if (failedCount > 0) {
+      setActionError(`Updated ${targetVisits.length - failedCount} visits; ${failedCount} failed.`)
+    } else {
+      setActionSuccess(
+        `Assigned ${targetVisits.length} ${targetVisits.length === 1 ? 'visit' : 'visits'} successfully.`
+      )
+    }
+
+    void fetchContractDetails()
+  }
 
   async function handleConfirmGenerateVisits() {
     if (!contract || generating) return
@@ -181,10 +310,10 @@ export function ContractDetailPage() {
   const defaultWorker = contract.default_worker_id
     ? workerMap.get(contract.default_worker_id)
     : null
-  const termsList = Array.isArray(contract.terms)
-    ? contract.terms.map((t) => String(t)).filter((t) => t.trim().length > 0)
-    : []
+  const termsList = parseTerms(contract.terms)
   const visitsAlreadyGenerated = visits.length > 0
+  const isAlreadyRenewed = contract.status === 'renewed' || Boolean(childContract)
+  const canInitiateRenewal = !isAlreadyRenewed && contract.status !== 'cancelled'
 
   return (
     <div className="space-y-6">
@@ -193,7 +322,7 @@ export function ContractDetailPage() {
           ← Back to AMC Contracts
         </Link>
         <div className="mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-xl font-semibold text-slate-900">{contract.contract_no}</h2>
             <StatusBadge status={contract.effective_status} />
           </div>
@@ -206,10 +335,33 @@ export function ContractDetailPage() {
                 setActionSuccess(null)
                 setConfirmGenerateOpen(true)
               }}
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {visitsAlreadyGenerated ? 'Visits Generated' : 'Generate Visits'}
             </button>
+
+            {canInitiateRenewal && (
+              <>
+                <Link
+                  to={`/admin/quotations/new?renewFromContractId=${contract.id}`}
+                  className="rounded-md border border-blue-300 bg-blue-50 px-3.5 py-2 text-sm font-medium text-blue-800 hover:bg-blue-100"
+                >
+                  Create Renewal Quotation
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionError(null)
+                    setActionSuccess(null)
+                    setRenewOpen(true)
+                  }}
+                  className="rounded-md bg-emerald-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                >
+                  Renew Contract
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -217,13 +369,45 @@ export function ContractDetailPage() {
                 setActionSuccess(null)
                 setEditOpen(true)
               }}
-              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               Edit Contract
             </button>
           </div>
         </div>
       </div>
+
+      {/* Renewal Linkage Banners */}
+      {childContract && (
+        <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 flex items-center justify-between gap-3">
+          <span>
+            This contract has been renewed into{' '}
+            <strong>{childContract.contract_no}</strong> ({formatIndianDate(childContract.start_date)}{' '}
+            – {formatIndianDate(childContract.end_date)}).
+          </span>
+          <Link
+            to={`/admin/contracts/${childContract.id}`}
+            className="font-semibold underline whitespace-nowrap"
+          >
+            View Renewed Contract →
+          </Link>
+        </div>
+      )}
+
+      {parentContract && (
+        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 flex items-center justify-between gap-3">
+          <span>
+            Renewed from previous AMC contract{' '}
+            <strong className="text-slate-900">{parentContract.contract_no}</strong>.
+          </span>
+          <Link
+            to={`/admin/contracts/${parentContract.id}`}
+            className="text-xs font-semibold text-slate-900 underline whitespace-nowrap"
+          >
+            View Previous Contract →
+          </Link>
+        </div>
+      )}
 
       {actionSuccess && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
@@ -262,13 +446,11 @@ export function ContractDetailPage() {
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Start Date
             </dt>
-            <dd className="mt-1 text-slate-900">{contract.start_date}</dd>
+            <dd className="mt-1 text-slate-900">{formatIndianDate(contract.start_date)}</dd>
           </div>
           <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              End Date
-            </dt>
-            <dd className="mt-1 text-slate-900">{contract.end_date}</dd>
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">End Date</dt>
+            <dd className="mt-1 text-slate-900">{formatIndianDate(contract.end_date)}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -280,18 +462,13 @@ export function ContractDetailPage() {
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Next Visit Date
             </dt>
-            <dd className="mt-1 text-slate-900">{contract.next_visit_date || '—'}</dd>
+            <dd className="mt-1 text-slate-900">{formatIndianDate(contract.next_visit_date)}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Contract Amount
             </dt>
-            <dd className="mt-1 font-medium text-slate-900">
-              {Number(contract.amount).toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </dd>
+            <dd className="mt-1 font-medium text-slate-900">₹ {formatINR(contract.amount)}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -301,6 +478,21 @@ export function ContractDetailPage() {
               {defaultWorker ? defaultWorker.full_name || defaultWorker.phone || '—' : 'Unassigned'}
             </dd>
           </div>
+          {linkedQuotation && (
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Linked Quotation
+              </dt>
+              <dd className="mt-1">
+                <Link
+                  to={`/admin/quotations/${linkedQuotation.id}`}
+                  className="text-slate-900 font-medium underline"
+                >
+                  {linkedQuotation.quotation_no} (v{linkedQuotation.version})
+                </Link>
+              </dd>
+            </div>
+          )}
         </dl>
 
         {termsList.length > 0 && (
@@ -316,6 +508,55 @@ export function ContractDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Renewal Comparison (when parent or child renewal exists) */}
+      {parentContract && (
+        <RenewalComparisonCard
+          title={`Renewal Comparison (${parentContract.contract_no} → ${contract.contract_no})`}
+          previous={{
+            id: parentContract.id,
+            contractNo: parentContract.contract_no,
+            startDate: parentContract.start_date,
+            endDate: parentContract.end_date,
+            amount: Number(parentContract.amount),
+            visitsCount: parentContract.visits_count,
+            terms: parseTerms(parentContract.terms),
+          }}
+          next={{
+            id: contract.id,
+            contractNo: contract.contract_no,
+            startDate: contract.start_date,
+            endDate: contract.end_date,
+            amount: Number(contract.amount),
+            visitsCount: contract.visits_count,
+            terms: termsList,
+          }}
+        />
+      )}
+
+      {childContract && (
+        <RenewalComparisonCard
+          title={`Renewal Comparison (${contract.contract_no} → ${childContract.contract_no})`}
+          previous={{
+            id: contract.id,
+            contractNo: contract.contract_no,
+            startDate: contract.start_date,
+            endDate: contract.end_date,
+            amount: Number(contract.amount),
+            visitsCount: contract.visits_count,
+            terms: termsList,
+          }}
+          next={{
+            id: childContract.id,
+            contractNo: childContract.contract_no,
+            startDate: childContract.start_date,
+            endDate: childContract.end_date,
+            amount: Number(childContract.amount),
+            visitsCount: childContract.visits_count,
+            terms: parseTerms(childContract.terms),
+          }}
+        />
+      )}
 
       {/* Customer & Generator Details */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -398,7 +639,9 @@ export function ContractDetailPage() {
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
                   Installation Date
                 </dt>
-                <dd className="mt-1 text-slate-900">{generator.installation_date || '—'}</dd>
+                <dd className="mt-1 text-slate-900">
+                  {formatIndianDate(generator.installation_date)}
+                </dd>
               </div>
             </dl>
           ) : (
@@ -407,101 +650,225 @@ export function ContractDetailPage() {
         </section>
       </div>
 
-      {/* Visit Summary */}
-      <section className="space-y-4">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Total Scheduled Visits
+      {/* Service Completion Analytics */}
+      <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">Service Completion Analytics</h3>
+            <p className="text-xs text-slate-500">
+              Derived directly from scheduled visits in <code className="font-mono">v_visits</code>
             </p>
-            <p className="mt-1 text-2xl font-semibold text-slate-900">{visitStats.total}</p>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Completed</p>
-            <p className="mt-1 text-2xl font-semibold text-emerald-700">{visitStats.completed}</p>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Pending</p>
-            <p className="mt-1 text-2xl font-semibold text-slate-900">{visitStats.pending}</p>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Overdue</p>
-            <p className="mt-1 text-2xl font-semibold text-red-700">{visitStats.overdue}</p>
+          <div className="flex flex-wrap gap-4 text-xs text-slate-600">
+            <span>
+              Last Completed:{' '}
+              <strong className="text-slate-900">
+                {formatIndianDate(serviceAnalytics.lastCompletedDate)}
+              </strong>
+            </span>
+            <span>
+              Next Scheduled:{' '}
+              <strong className="text-slate-900">
+                {formatIndianDate(contract.next_visit_date)}
+              </strong>
+            </span>
           </div>
         </div>
 
-        {/* Visits List for this Contract */}
-        <div className="rounded-lg border border-slate-200 bg-white">
-          <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-            <h3 className="text-base font-semibold text-slate-900">Scheduled Visits</h3>
-            {!visitsAlreadyGenerated && (
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => {
-                  setActionError(null)
-                  setActionSuccess(null)
-                  setConfirmGenerateOpen(true)
-                }}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-              >
-                Generate Visits
-              </button>
-            )}
-          </div>
+        {serviceAnalytics.total === 0 ? (
+          <p className="text-sm text-slate-500">
+            No visits generated yet — generate visits to track service completion progress.
+          </p>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs font-medium text-slate-700">
+                <span>
+                  Completion Progress ({serviceAnalytics.completed} of {serviceAnalytics.total}{' '}
+                  visits)
+                </span>
+                <span>{serviceAnalytics.completionPct}%</span>
+              </div>
+              <div className="w-full h-3 bg-slate-100 rounded border border-slate-200 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600"
+                  style={{ width: `${Math.min(100, serviceAnalytics.completionPct ?? 0)}%` }}
+                />
+              </div>
+            </div>
 
-          {visits.length === 0 ? (
-            <div className="p-6 text-center">
-              <p className="text-sm text-slate-600">
-                No visits have been generated for this contract yet.
-              </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-center">
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Total</p>
+                <p className="text-lg font-semibold text-slate-900">{serviceAnalytics.total}</p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Completed</p>
+                <p className="text-lg font-semibold text-emerald-700">
+                  {serviceAnalytics.completed}
+                </p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">In Progress</p>
+                <p className="text-lg font-semibold text-indigo-700">
+                  {serviceAnalytics.inProgress}
+                </p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Pending</p>
+                <p className="text-lg font-semibold text-amber-700">{serviceAnalytics.pending}</p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Overdue</p>
+                <p className="text-lg font-semibold text-red-700">{serviceAnalytics.overdue}</p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Assigned</p>
+                <p className="text-lg font-semibold text-slate-800">{serviceAnalytics.assigned}</p>
+              </div>
+              <div className="rounded border border-slate-200 p-3">
+                <p className="text-[11px] uppercase text-slate-500">Unassigned</p>
+                <p className="text-lg font-semibold text-slate-600">
+                  {serviceAnalytics.unassigned}
+                </p>
+              </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Visit #</th>
-                    <th className="px-4 py-3">Scheduled Date</th>
-                    <th className="px-4 py-3">Assigned Worker</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {visits.map((visit) => {
-                    const worker = visit.worker_id ? workerMap.get(visit.worker_id) : null
-                    return (
-                      <tr key={visit.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-medium text-slate-900">
-                          Visit #{visit.visit_no}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                          {visit.scheduled_date}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {worker ? worker.full_name || worker.phone || '—' : 'Unassigned'}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <StatusBadge status={visit.effective_status} />
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <Link
-                            to={`/admin/visits/${visit.id}`}
-                            className="text-slate-700 hover:text-slate-900 font-medium"
-                          >
-                            View
-                          </Link>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+          </>
+        )}
+      </section>
+
+      {/* Visits List + Safe Bulk Worker Assignment */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Scheduled Visits</h3>
+          {!visitsAlreadyGenerated && (
+            <button
+              type="button"
+              disabled={generating}
+              onClick={() => {
+                setActionError(null)
+                setActionSuccess(null)
+                setConfirmGenerateOpen(true)
+              }}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            >
+              Generate Visits
+            </button>
           )}
         </div>
+
+        {/* Bulk Assign Bar */}
+        {assignableVisits.length > 0 && activeWorkers.length > 0 && (
+          <div className="border-b border-slate-200 bg-slate-50 px-6 py-3 flex flex-wrap items-center gap-3 text-xs">
+            <button
+              type="button"
+              onClick={handleSelectAllUnassigned}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Select Unassigned ({assignableVisits.filter((v) => !v.worker_id).length})
+            </button>
+            <span className="text-slate-600">{selectedVisitIds.length} selected</span>
+
+            <select
+              value={bulkWorkerId}
+              onChange={(e) => setBulkWorkerId(e.target.value)}
+              disabled={bulkAssigning}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            >
+              <option value="">Choose active worker...</option>
+              {activeWorkers.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.full_name || w.phone || w.id}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={bulkAssigning || selectedVisitIds.length === 0 || !bulkWorkerId}
+              onClick={() => void handleBulkAssignWorker()}
+              className="rounded bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+            >
+              {bulkAssigning ? 'Assigning...' : 'Bulk Assign Worker'}
+            </button>
+          </div>
+        )}
+
+        {visits.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">
+              No visits have been generated for this contract yet.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 w-10">
+                    <span className="sr-only">Select</span>
+                  </th>
+                  <th className="px-4 py-3">Visit #</th>
+                  <th className="px-4 py-3">Scheduled Date</th>
+                  <th className="px-4 py-3">Assigned Worker</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {visits.map((visit) => {
+                  const worker = visit.worker_id ? workerMap.get(visit.worker_id) : null
+                  const canSelect = visit.status !== 'completed'
+                  return (
+                    <tr key={visit.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          disabled={!canSelect || bulkAssigning}
+                          checked={selectedVisitIds.includes(visit.id)}
+                          onChange={() => toggleVisitSelection(visit.id)}
+                          aria-label={`Select Visit #${visit.visit_no}`}
+                          className="rounded border-slate-300"
+                        />
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        Visit #{visit.visit_no}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                        {formatIndianDate(visit.scheduled_date)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {worker ? worker.full_name || worker.phone || '—' : 'Unassigned'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <StatusBadge status={visit.effective_status} />
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <Link
+                          to={`/admin/visits/${visit.id}`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          View
+                        </Link>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
+
+      {/* Authoritative Contract Timeline */}
+      <ContractTimeline
+        contract={contract}
+        visits={visits}
+        workerMap={workerMap}
+        linkedQuotation={linkedQuotation}
+        parentContract={parentContract}
+        childContract={childContract}
+      />
 
       {/* Generate Visits Confirmation Dialog */}
       {confirmGenerateOpen && (
@@ -517,8 +884,8 @@ export function ContractDetailPage() {
                 <span className="font-medium text-slate-700">Contract:</span> {contract.contract_no}
               </p>
               <p>
-                <span className="font-medium text-slate-700">Period:</span> {contract.start_date} to{' '}
-                {contract.end_date}
+                <span className="font-medium text-slate-700">Period:</span>{' '}
+                {formatIndianDate(contract.start_date)} to {formatIndianDate(contract.end_date)}
               </p>
               <p>
                 <span className="font-medium text-slate-700">Visits to generate:</span>{' '}
@@ -559,6 +926,19 @@ export function ContractDetailPage() {
             setEditOpen(false)
             setActionSuccess('Contract updated successfully.')
             void fetchContractDetails()
+          }}
+        />
+      )}
+
+      {renewOpen && (
+        <RenewContractModal
+          oldContract={contract}
+          customer={customer}
+          generator={generator}
+          onClose={() => setRenewOpen(false)}
+          onRenewed={(newId) => {
+            setRenewOpen(false)
+            navigate(`/admin/contracts/${newId}`)
           }}
         />
       )}

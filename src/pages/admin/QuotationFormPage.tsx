@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import { getTodayIST } from '../../lib/date'
+import { daysSinceDate, formatIndianDate, getTodayIST } from '../../lib/date'
+import { formatINR } from '../../lib/currency'
 import type {
+  AmcContractView,
   CompanySettings,
   Customer,
   Generator,
@@ -12,6 +14,14 @@ import type {
   QuotationStatus,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+
+function addDays(yyyyMmDd: string, days: number): string {
+  const ms = Date.parse(`${yyyyMmDd}T00:00:00Z`) + days * 24 * 60 * 60 * 1000
+  const d = new Date(ms)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`
+}
 
 interface ItemDraft {
   key: string
@@ -77,10 +87,12 @@ export function QuotationFormPage() {
 
   const isEditing = Boolean(id)
   const preselectedCustomerId = searchParams.get('customerId') ?? ''
+  const renewFromContractId = searchParams.get('renewFromContractId') ?? ''
 
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
   const [existingQuotation, setExistingQuotation] = useState<Quotation | null>(null)
+  const [renewSourceContract, setRenewSourceContract] = useState<AmcContractView | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -183,7 +195,74 @@ export function QuotationFormPage() {
             }))
           : [createEmptyItem()]
       )
+    } else if (renewFromContractId) {
+      const { data: srcData, error: srcError } = await supabase
+        .from('v_contracts')
+        .select('*')
+        .eq('id', renewFromContractId)
+        .maybeSingle()
+
+      if (srcError) {
+        setLoadError(srcError.message || 'Failed to load contract for renewal quotation.')
+        setLoading(false)
+        return
+      }
+
+      const src = (srcData as AmcContractView | null) ?? null
+      setRenewSourceContract(src)
+
+      if (src) {
+        const cust = loadedCustomers.find((c) => c.id === src.customer_id)
+        const gen = loadedGenerators.find((g) => g.id === src.generator_id)
+
+        setCustomerId(src.customer_id)
+        setGeneratorId(src.generator_id)
+
+        if (cust) {
+          setContactPerson(cust.contact_person ?? '')
+          setContactPhone(cust.phone ?? '')
+          setGstType(inferGstType(cust.state))
+        }
+
+        const prevDurationDays = Math.max(1, daysSinceDate(src.start_date, src.end_date))
+        const nextStart = addDays(src.end_date, 1)
+        const nextEnd = addDays(nextStart, prevDurationDays)
+        const nextMonths = Math.max(1, Math.round(prevDurationDays / 30.4375))
+
+        setStartDate(nextStart)
+        setEndDate(nextEnd)
+        setDurationMonths(String(nextMonths))
+        setVisitsCount(String(src.visits_count))
+
+        const srcTerms = termsToText(src.terms)
+        if (srcTerms.trim().length > 0) {
+          setTermsText(srcTerms)
+        } else if (settings?.default_terms) {
+          setTermsText(termsToText(settings.default_terms))
+        }
+
+        const genLabel = gen
+          ? [
+              gen.manufacturer,
+              gen.model,
+              gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+            ]
+              .filter(Boolean)
+              .join(' ') || 'Generator'
+          : 'Generator'
+
+        setItems([
+          {
+            key: crypto.randomUUID(),
+            description: `AMC Renewal for ${genLabel} (Previous Contract: ${src.contract_no})`,
+            amount: String(src.amount),
+          },
+        ])
+      } else if (settings?.default_terms) {
+        setTermsText(termsToText(settings.default_terms))
+      }
     } else {
+      setRenewSourceContract(null)
       // Prepopulate defaults for a new quotation
       if (settings?.default_terms) {
         setTermsText(termsToText(settings.default_terms))
@@ -201,7 +280,7 @@ export function QuotationFormPage() {
     }
 
     setLoading(false)
-  }, [id, isEditing, preselectedCustomerId])
+  }, [id, isEditing, preselectedCustomerId, renewFromContractId])
 
   useEffect(() => {
     void loadData()
@@ -501,6 +580,8 @@ export function QuotationFormPage() {
           <h2 className="text-xl font-semibold text-slate-900">
             {isEditing && existingQuotation
               ? `Edit Quotation ${existingQuotation.quotation_no} (v${existingQuotation.version})`
+              : renewSourceContract
+              ? 'Create Renewal Quotation'
               : 'Create Quotation'}
           </h2>
           {existingQuotation && <StatusBadge status={existingQuotation.status} />}
@@ -510,6 +591,28 @@ export function QuotationFormPage() {
           automatically by the database.
         </p>
       </div>
+
+      {!isEditing && renewSourceContract && (
+        <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <p className="font-semibold">
+              Creating Renewal Quotation for {renewSourceContract.contract_no}
+            </p>
+            <p className="text-xs text-indigo-800 mt-0.5">
+              Previous period: {formatIndianDate(renewSourceContract.start_date)} to{' '}
+              {formatIndianDate(renewSourceContract.end_date)} · Visits:{' '}
+              {renewSourceContract.visits_count} · Previous Amount: ₹{' '}
+              {formatINR(renewSourceContract.amount)}
+            </p>
+          </div>
+          <Link
+            to={`/admin/contracts/${renewSourceContract.id}`}
+            className="text-xs font-semibold text-indigo-800 underline whitespace-nowrap"
+          >
+            View Previous Contract →
+          </Link>
+        </div>
+      )}
 
       {formError && (
         <div

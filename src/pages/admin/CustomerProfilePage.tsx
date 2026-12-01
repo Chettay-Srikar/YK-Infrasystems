@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type {
@@ -9,11 +9,21 @@ import type {
   Payment,
   Quotation,
   RepairInvoice,
+  VisitView,
 } from '../../types/database'
 import { formatINR } from '../../lib/currency'
+import { formatIndianDate } from '../../lib/date'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
 import { ContractFormModal } from '../../components/ContractFormModal'
 import { StatusBadge } from '../../components/StatusBadge'
+
+type ContractHistoryCategory =
+  | 'all'
+  | 'current'
+  | 'expiring_soon'
+  | 'expired'
+  | 'renewed'
+  | 'cancelled'
 
 const emptyGeneratorForm: GeneratorFormInput = {
   manufacturer: '',
@@ -34,6 +44,8 @@ export function CustomerProfilePage() {
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generators, setGenerators] = useState<Generator[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
+  const [contractVisits, setContractVisits] = useState<Pick<VisitView, 'id' | 'contract_id' | 'effective_status'>[]>([])
+  const [contractCategory, setContractCategory] = useState<ContractHistoryCategory>('all')
   const [quotations, setQuotations] = useState<Quotation[]>([])
   const [repairInvoices, setRepairInvoices] = useState<RepairInvoice[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
@@ -143,9 +155,22 @@ export function CustomerProfilePage() {
       return
     }
 
+    const loadedContracts = (contractsRes.data ?? []) as AmcContractView[]
+
+    let loadedVisits: Pick<VisitView, 'id' | 'contract_id' | 'effective_status'>[] = []
+    if (loadedContracts.length > 0) {
+      const contractIds = loadedContracts.map((c) => c.id)
+      const { data: visitsData } = await supabase
+        .from('v_visits')
+        .select('id, contract_id, effective_status')
+        .in('contract_id', contractIds)
+      loadedVisits = (visitsData ?? []) as Pick<VisitView, 'id' | 'contract_id' | 'effective_status'>[]
+    }
+
     setCustomer(customerRes.data as Customer)
     setGenerators((generatorsRes.data ?? []) as Generator[])
-    setContracts((contractsRes.data ?? []) as AmcContractView[])
+    setContracts(loadedContracts)
+    setContractVisits(loadedVisits)
     setQuotations((quotationsRes.data ?? []) as Quotation[])
     setRepairInvoices((invoicesRes.data ?? []) as RepairInvoice[])
     setPayments((paymentsRes.data ?? []) as Payment[])
@@ -201,6 +226,77 @@ export function CustomerProfilePage() {
     setShowAddGenerator(false)
     void fetchProfileData()
   }
+
+  const generatorById = useMemo(() => {
+    const map = new Map<string, Generator>()
+    for (const g of generators) map.set(g.id, g)
+    return map
+  }, [generators])
+
+  const contractById = useMemo(() => {
+    const map = new Map<string, AmcContractView>()
+    for (const c of contracts) map.set(c.id, c)
+    return map
+  }, [contracts])
+
+  const renewedSourceIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of contracts) {
+      if (c.renewed_from) set.add(c.renewed_from)
+    }
+    return set
+  }, [contracts])
+
+  const visitStatsByContract = useMemo(() => {
+    const map = new Map<string, { total: number; completed: number }>()
+    for (const v of contractVisits) {
+      const cur = map.get(v.contract_id) ?? { total: 0, completed: 0 }
+      cur.total += 1
+      if (v.effective_status === 'completed') cur.completed += 1
+      map.set(v.contract_id, cur)
+    }
+    return map
+  }, [contractVisits])
+
+  const contractCategoryCounts = useMemo(() => {
+    const counts: Record<ContractHistoryCategory, number> = {
+      all: contracts.length,
+      current: 0,
+      expiring_soon: 0,
+      expired: 0,
+      renewed: 0,
+      cancelled: 0,
+    }
+    for (const c of contracts) {
+      const isRenewed = c.status === 'renewed' || renewedSourceIds.has(c.id)
+      if (c.effective_status === 'cancelled') {
+        counts.cancelled += 1
+      } else if (isRenewed) {
+        counts.renewed += 1
+      } else if (c.effective_status === 'active') {
+        counts.current += 1
+      } else if (c.effective_status === 'expiring_soon') {
+        counts.expiring_soon += 1
+      } else if (c.effective_status === 'expired') {
+        counts.expired += 1
+      }
+    }
+    return counts
+  }, [contracts, renewedSourceIds])
+
+  const filteredContracts = useMemo(() => {
+    if (contractCategory === 'all') return contracts
+    return contracts.filter((c) => {
+      const isRenewed = c.status === 'renewed' || renewedSourceIds.has(c.id)
+      if (contractCategory === 'cancelled') return c.effective_status === 'cancelled'
+      if (contractCategory === 'renewed') return isRenewed && c.effective_status !== 'cancelled'
+      if (isRenewed) return false
+      if (contractCategory === 'current') return c.effective_status === 'active'
+      if (contractCategory === 'expiring_soon') return c.effective_status === 'expiring_soon'
+      if (contractCategory === 'expired') return c.effective_status === 'expired'
+      return true
+    })
+  }, [contracts, contractCategory, renewedSourceIds])
 
   if (loading) {
     return (
@@ -451,19 +547,60 @@ export function CustomerProfilePage() {
 
       {/* AMC Contracts */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h3 className="text-base font-semibold text-slate-900">AMC Contracts</h3>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 px-6 py-4">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">AMC Contract History</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Categorized AMC lifecycle including current, expiring, expired, and renewed contracts.
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => setContractModalOpen(true)}
-            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer self-start sm:self-auto"
           >
             Create Contract
           </button>
         </div>
+
+        {contracts.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-6 py-3">
+            {(
+              [
+                { key: 'all', label: 'All' },
+                { key: 'current', label: 'Current' },
+                { key: 'expiring_soon', label: 'Expiring Soon' },
+                { key: 'expired', label: 'Expired' },
+                { key: 'renewed', label: 'Renewed' },
+                { key: 'cancelled', label: 'Cancelled' },
+              ] as const
+            ).map((tab) => {
+              const active = contractCategory === tab.key
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setContractCategory(tab.key)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer border ${
+                    active
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label} ({contractCategoryCounts[tab.key]})
+                </button>
+              )
+            })}
+          </div>
+        )}
+
         {contracts.length === 0 ? (
           <div className="p-6 text-center">
             <p className="text-sm text-slate-600">No AMC contracts for this customer yet.</p>
+          </div>
+        ) : filteredContracts.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No contracts in this category.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -471,38 +608,80 @@ export function CustomerProfilePage() {
               <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Contract No</th>
-                  <th className="px-4 py-3">Start Date</th>
-                  <th className="px-4 py-3">End Date</th>
-                  <th className="px-4 py-3">Visits</th>
-                  <th className="px-4 py-3">Amount</th>
+                  <th className="px-4 py-3">Generator</th>
+                  <th className="px-4 py-3">Duration</th>
+                  <th className="px-4 py-3">Visit Completion</th>
+                  <th className="px-4 py-3">AMC Amount</th>
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {contracts.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      <Link
-                        to={`/admin/contracts/${c.id}`}
-                        className="underline decoration-slate-300 hover:decoration-slate-900"
-                      >
-                        {c.contract_no}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{c.start_date}</td>
-                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{c.end_date}</td>
-                    <td className="px-4 py-3 text-slate-700">{c.visits_count}</td>
-                    <td className="px-4 py-3 text-slate-900 whitespace-nowrap">
-                      {Number(c.amount).toLocaleString('en-IN', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <StatusBadge status={c.effective_status} />
-                    </td>
-                  </tr>
-                ))}
+                {filteredContracts.map((c) => {
+                  const gen = generatorById.get(c.generator_id)
+                  const genLabel = gen
+                    ? [
+                        gen.manufacturer,
+                        gen.model,
+                        gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || 'Generator'
+                    : '—'
+                  const stats = visitStatsByContract.get(c.id) ?? { total: 0, completed: 0 }
+                  const isRenewed =
+                    c.effective_status !== 'cancelled' &&
+                    (c.status === 'renewed' || renewedSourceIds.has(c.id))
+                  const parentContract = c.renewed_from ? contractById.get(c.renewed_from) : null
+                  const completionPct =
+                    stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0
+
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        <Link
+                          to={`/admin/contracts/${c.id}`}
+                          className="underline decoration-slate-300 hover:decoration-slate-900"
+                        >
+                          {c.contract_no}
+                        </Link>
+                        {parentContract && (
+                          <div className="text-xs font-normal text-indigo-700 mt-0.5">
+                            Renewal of {parentContract.contract_no}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <div>{genLabel}</div>
+                        {gen?.serial_number && (
+                          <div className="text-xs text-slate-500">S/N: {gen.serial_number}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap text-xs">
+                        {formatIndianDate(c.start_date)} – {formatIndianDate(c.end_date)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                        {stats.total > 0 ? (
+                          <div>
+                            <span className="font-medium text-slate-900">
+                              {stats.completed} / {stats.total}
+                            </span>{' '}
+                            <span className="text-xs text-slate-500">({completionPct}%)</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-500">
+                            0 / {c.visits_count} planned
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-900 whitespace-nowrap font-medium">
+                        ₹ {formatINR(c.amount)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <StatusBadge status={isRenewed ? 'renewed' : c.effective_status} />
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
