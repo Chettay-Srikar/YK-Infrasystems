@@ -7,6 +7,8 @@ export type VisitStatus = 'scheduled' | 'assigned' | 'in_progress' | 'completed'
 export type EffectiveVisitStatus = VisitStatus | 'overdue'
 
 export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'expired'
+export type InvoiceStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
+export type PaymentStatus = 'unpaid' | 'partially_paid' | 'paid'
 export type GstType = 'intra_state' | 'inter_state'
 
 export interface Profile {
@@ -168,4 +170,66 @@ export interface VisitReport {
   customer_ack_name: string | null
   customer_signature_path: string | null
   submitted_at: string
+}
+
+export interface Material {
+  id: string
+  name: string
+  description: string | null
+  unit: string
+  default_price: number
+  is_active: boolean
+}
+
+export interface RepairInvoice {
+  id: string
+  invoice_no: string | null
+  status: InvoiceStatus
+  visit_id: string | null
+  contract_id: string | null
+  customer_id: string
+  generator_id: string | null
+  repair_description: string | null
+  photo_paths: string[]
+  technician_remarks: string | null
+  labour_charges: number
+  additional_charges: number
+  tax_rate: number
+  gst_type: GstType
+  materials_total: number
+  subtotal: number
+  cgst: number
+  sgst: number
+  igst: number
+  total: number
+  created_by: string | null
+  approved_by: string | null
+  approved_at: string | null
+  rejection_reason: string | null
+  created_at: string
+}
+
+export interface InvoiceItem {
+  id: string
+  invoice_id: string
+  material_id: string | null
+  name: string
+  description: string | null
+  quantity: number
+  unit: string
+  unit_price: number
+  line_total: number | null
+}
+
+export interface Payment {
+  id: string
+  customer_id: string
+  contract_id: string | null
+  invoice_id: string | null
+  amount: number
+  paid_on: string
+  method: string | null
+  reference: string | null
+  notes: string | null
+  recorded_by: string | null
 }

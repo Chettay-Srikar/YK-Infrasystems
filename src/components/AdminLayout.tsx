@@ -9,7 +9,7 @@ const navItems = [
   { to: '/admin/visits', label: 'Visits', end: false },
   { to: '/admin/quotations', label: 'Quotations', end: false },
   { to: '/admin/workers', label: 'Workers', end: false },
-  { to: '/admin/invoices', label: 'Repair Invoices', end: false },
+  { to: '/admin/repair-invoices', label: 'Repair Invoices', end: false },
   { to: '/admin/payments', label: 'Payments', end: false },
   { to: '/admin/reports', label: 'Reports', end: false },
   { to: '/admin/settings', label: 'Settings', end: false },

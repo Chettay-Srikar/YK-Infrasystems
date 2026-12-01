@@ -18,6 +18,10 @@ import { QuotationDetailPage } from './pages/admin/QuotationDetailPage'
 import { QuotationPrintPage } from './pages/admin/QuotationPrintPage'
 import { WorkersPage } from './pages/admin/WorkersPage'
 import { WorkerDetailPage } from './pages/admin/WorkerDetailPage'
+import { RepairInvoicesPage } from './pages/admin/RepairInvoicesPage'
+import { RepairInvoiceFormPage } from './pages/admin/RepairInvoiceFormPage'
+import { RepairInvoiceDetailPage } from './pages/admin/RepairInvoiceDetailPage'
+import { RepairInvoicePrintPage } from './pages/admin/RepairInvoicePrintPage'
 import { ComingSoonPage } from './pages/admin/ComingSoonPage'
 import { WorkerHomePage } from './pages/worker/WorkerHomePage'
 import { WorkerVisitsPage } from './pages/worker/WorkerVisitsPage'
@@ -66,7 +70,12 @@ export default function App() {
               <Route path="quotations/:id/pdf" element={<QuotationPrintPage />} />
               <Route path="workers" element={<WorkersPage />} />
               <Route path="workers/:id" element={<WorkerDetailPage />} />
-              <Route path="invoices" element={<ComingSoonPage title="Repair Invoices" />} />
+              <Route path="repair-invoices" element={<RepairInvoicesPage />} />
+              <Route path="repair-invoices/new" element={<RepairInvoiceFormPage />} />
+              <Route path="repair-invoices/:id" element={<RepairInvoiceDetailPage />} />
+              <Route path="repair-invoices/:id/edit" element={<RepairInvoiceFormPage />} />
+              <Route path="repair-invoices/:id/pdf" element={<RepairInvoicePrintPage />} />
+              <Route path="invoices" element={<Navigate to="/admin/repair-invoices" replace />} />
               <Route path="payments" element={<ComingSoonPage title="Payments" />} />
               <Route path="reports" element={<ComingSoonPage title="Reports" />} />
               <Route path="settings" element={<ComingSoonPage title="Settings" />} />

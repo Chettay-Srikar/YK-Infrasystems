@@ -6,12 +6,14 @@ import type {
   Customer,
   Generator,
   Profile,
+  RepairInvoice,
   VisitReport,
   VisitStatus,
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatTimestampIST } from '../../lib/date'
+import { formatINR } from '../../lib/currency'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -23,6 +25,7 @@ export function VisitDetailPage() {
   const [worker, setWorker] = useState<Profile | null>(null)
   const [activeWorkers, setActiveWorkers] = useState<Profile[]>([])
   const [report, setReport] = useState<VisitReport | null>(null)
+  const [linkedInvoices, setLinkedInvoices] = useState<RepairInvoice[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -65,7 +68,7 @@ export function VisitDetailPage() {
     setVisit(v)
     setSelectedWorkerId(v.worker_id ?? '')
 
-    const [contractRes, reportRes, workerRes, activeWorkersRes] = await Promise.all([
+    const [contractRes, reportRes, workerRes, activeWorkersRes, invoicesRes] = await Promise.all([
       supabase.from('v_contracts').select('*').eq('id', v.contract_id).maybeSingle(),
       supabase.from('visit_reports').select('*').eq('visit_id', v.id).maybeSingle(),
       v.worker_id
@@ -81,6 +84,11 @@ export function VisitDetailPage() {
         .eq('role', 'worker')
         .eq('is_active', true)
         .order('full_name', { ascending: true }),
+      supabase
+        .from('repair_invoices')
+        .select('*')
+        .eq('visit_id', v.id)
+        .order('created_at', { ascending: false }),
     ])
 
     if (contractRes.error || reportRes.error || workerRes.error || activeWorkersRes.error) {
@@ -100,6 +108,7 @@ export function VisitDetailPage() {
     setReport((reportRes.data as VisitReport | null) ?? null)
     setWorker((workerRes.data as Profile | null) ?? null)
     setActiveWorkers((activeWorkersRes.data ?? []) as Profile[])
+    setLinkedInvoices((invoicesRes.data ?? []) as RepairInvoice[])
 
     if (c) {
       const [custRes, genRes] = await Promise.all([
@@ -512,6 +521,69 @@ export function VisitDetailPage() {
                 </ul>
               </div>
             )}
+          </div>
+        )}
+      </section>
+
+      {/* Linked Repair Invoices */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Repair Invoices</h3>
+          <Link
+            to={`/admin/repair-invoices/new?visitId=${visit.id}`}
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Create Repair Invoice
+          </Link>
+        </div>
+        {linkedInvoices.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-500">No repair invoices linked to this visit yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Invoice No</th>
+                  <th className="px-4 py-3">Total (INR)</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {linkedInvoices.map((inv) => (
+                  <tr key={inv.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}`}
+                        className="underline decoration-slate-300 hover:decoration-slate-900"
+                      >
+                        {inv.invoice_no || 'Pending No.'}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-slate-900">₹ {formatINR(inv.total)}</td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={inv.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-3">
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        View
+                      </Link>
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}/pdf`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        PDF
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </section>

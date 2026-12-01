@@ -7,7 +7,9 @@ import type {
   Generator,
   GeneratorFormInput,
   Quotation,
+  RepairInvoice,
 } from '../../types/database'
+import { formatINR } from '../../lib/currency'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
 import { ContractFormModal } from '../../components/ContractFormModal'
 import { StatusBadge } from '../../components/StatusBadge'
@@ -32,6 +34,7 @@ export function CustomerProfilePage() {
   const [generators, setGenerators] = useState<Generator[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [quotations, setQuotations] = useState<Quotation[]>([])
+  const [repairInvoices, setRepairInvoices] = useState<RepairInvoice[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -52,7 +55,7 @@ export function CustomerProfilePage() {
     setLoading(true)
     setError(null)
 
-    const [customerRes, generatorsRes, contractsRes, quotationsRes] = await Promise.all([
+    const [customerRes, generatorsRes, contractsRes, quotationsRes, invoicesRes] = await Promise.all([
       supabase
         .from('customers')
         .select(
@@ -76,6 +79,11 @@ export function CustomerProfilePage() {
         .eq('customer_id', id)
         .order('quote_date', { ascending: false })
         .order('created_at', { ascending: false }),
+      supabase
+        .from('repair_invoices')
+        .select('*')
+        .eq('customer_id', id)
+        .order('created_at', { ascending: false }),
     ])
 
     if (customerRes.error) {
@@ -84,6 +92,7 @@ export function CustomerProfilePage() {
       setGenerators([])
       setContracts([])
       setQuotations([])
+      setRepairInvoices([])
       setLoading(false)
       return
     }
@@ -94,21 +103,24 @@ export function CustomerProfilePage() {
       setGenerators([])
       setContracts([])
       setQuotations([])
+      setRepairInvoices([])
       setLoading(false)
       return
     }
 
-    if (generatorsRes.error || contractsRes.error || quotationsRes.error) {
+    if (generatorsRes.error || contractsRes.error || quotationsRes.error || invoicesRes.error) {
       setError(
         generatorsRes.error?.message ||
           contractsRes.error?.message ||
           quotationsRes.error?.message ||
+          invoicesRes.error?.message ||
           'Failed to load data.'
       )
       setCustomer(customerRes.data as Customer)
       setGenerators([])
       setContracts([])
       setQuotations([])
+      setRepairInvoices([])
       setLoading(false)
       return
     }
@@ -117,6 +129,7 @@ export function CustomerProfilePage() {
     setGenerators((generatorsRes.data ?? []) as Generator[])
     setContracts((contractsRes.data ?? []) as AmcContractView[])
     setQuotations((quotationsRes.data ?? []) as Quotation[])
+    setRepairInvoices((invoicesRes.data ?? []) as RepairInvoice[])
     setLoading(false)
   }, [id])
 
@@ -541,6 +554,75 @@ export function CustomerProfilePage() {
                       </Link>
                       <Link
                         to={`/admin/quotations/${q.id}/pdf`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        PDF
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Repair Invoices */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Repair Invoices</h3>
+          <Link
+            to={`/admin/repair-invoices/new?customerId=${customer.id}`}
+            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Create Repair Invoice
+          </Link>
+        </div>
+        {repairInvoices.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No repair invoices for this customer yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Invoice No</th>
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Total (INR)</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {repairInvoices.map((inv) => (
+                  <tr key={inv.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}`}
+                        className="underline decoration-slate-300 hover:decoration-slate-900"
+                      >
+                        {inv.invoice_no || 'Pending No.'}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                      {(inv.approved_at || inv.created_at).slice(0, 10)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-900 whitespace-nowrap">
+                      ₹ {formatINR(inv.total)}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={inv.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        View
+                      </Link>
+                      <Link
+                        to={`/admin/repair-invoices/${inv.id}/pdf`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         PDF
