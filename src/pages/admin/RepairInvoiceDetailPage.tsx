@@ -685,20 +685,28 @@ export function RepairInvoiceDetailPage() {
               Recorded payments against this invoice (partial and multiple payments supported)
             </p>
           </div>
-          {isApproved && balanceDue > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setPayFormError(null)
-                setPayAmount(String(balanceDue))
-                setPayDate(getTodayIST())
-                setPaymentModalOpen(true)
-              }}
-              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+          <div className="flex items-center gap-3">
+            <Link
+              to="/admin/payments?tab=ledger"
+              className="text-xs font-medium text-slate-700 hover:text-slate-900 underline"
             >
-              + Record Payment
-            </button>
-          )}
+              View Payments Ledger →
+            </Link>
+            {isApproved && balanceDue > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPayFormError(null)
+                  setPayAmount(String(balanceDue))
+                  setPayDate(getTodayIST())
+                  setPaymentModalOpen(true)
+                }}
+                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+              >
+                + Record Payment
+              </button>
+            )}
+          </div>
         </div>
 
         {!isApproved && (

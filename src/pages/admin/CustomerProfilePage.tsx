@@ -6,6 +6,7 @@ import type {
   Customer,
   Generator,
   GeneratorFormInput,
+  Payment,
   Quotation,
   RepairInvoice,
 } from '../../types/database'
@@ -35,6 +36,7 @@ export function CustomerProfilePage() {
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [quotations, setQuotations] = useState<Quotation[]>([])
   const [repairInvoices, setRepairInvoices] = useState<RepairInvoice[]>([])
+  const [payments, setPayments] = useState<Payment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -55,36 +57,42 @@ export function CustomerProfilePage() {
     setLoading(true)
     setError(null)
 
-    const [customerRes, generatorsRes, contractsRes, quotationsRes, invoicesRes] = await Promise.all([
-      supabase
-        .from('customers')
-        .select(
-          'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
-        )
-        .eq('id', id)
-        .maybeSingle(),
-      supabase
-        .from('generators')
-        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
-        .eq('customer_id', id)
-        .order('installation_date', { ascending: false }),
-      supabase
-        .from('v_contracts')
-        .select('*')
-        .eq('customer_id', id)
-        .order('start_date', { ascending: false }),
-      supabase
-        .from('quotations')
-        .select('*')
-        .eq('customer_id', id)
-        .order('quote_date', { ascending: false })
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('repair_invoices')
-        .select('*')
-        .eq('customer_id', id)
-        .order('created_at', { ascending: false }),
-    ])
+    const [customerRes, generatorsRes, contractsRes, quotationsRes, invoicesRes, paymentsRes] =
+      await Promise.all([
+        supabase
+          .from('customers')
+          .select(
+            'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
+          )
+          .eq('id', id)
+          .maybeSingle(),
+        supabase
+          .from('generators')
+          .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+          .eq('customer_id', id)
+          .order('installation_date', { ascending: false }),
+        supabase
+          .from('v_contracts')
+          .select('*')
+          .eq('customer_id', id)
+          .order('start_date', { ascending: false }),
+        supabase
+          .from('quotations')
+          .select('*')
+          .eq('customer_id', id)
+          .order('quote_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('repair_invoices')
+          .select('*')
+          .eq('customer_id', id)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('payments')
+          .select('*')
+          .eq('customer_id', id)
+          .order('paid_on', { ascending: false }),
+      ])
 
     if (customerRes.error) {
       setError(customerRes.error.message)
@@ -93,6 +101,7 @@ export function CustomerProfilePage() {
       setContracts([])
       setQuotations([])
       setRepairInvoices([])
+      setPayments([])
       setLoading(false)
       return
     }
@@ -104,16 +113,24 @@ export function CustomerProfilePage() {
       setContracts([])
       setQuotations([])
       setRepairInvoices([])
+      setPayments([])
       setLoading(false)
       return
     }
 
-    if (generatorsRes.error || contractsRes.error || quotationsRes.error || invoicesRes.error) {
+    if (
+      generatorsRes.error ||
+      contractsRes.error ||
+      quotationsRes.error ||
+      invoicesRes.error ||
+      paymentsRes.error
+    ) {
       setError(
         generatorsRes.error?.message ||
           contractsRes.error?.message ||
           quotationsRes.error?.message ||
           invoicesRes.error?.message ||
+          paymentsRes.error?.message ||
           'Failed to load data.'
       )
       setCustomer(customerRes.data as Customer)
@@ -121,6 +138,7 @@ export function CustomerProfilePage() {
       setContracts([])
       setQuotations([])
       setRepairInvoices([])
+      setPayments([])
       setLoading(false)
       return
     }
@@ -130,6 +148,7 @@ export function CustomerProfilePage() {
     setContracts((contractsRes.data ?? []) as AmcContractView[])
     setQuotations((quotationsRes.data ?? []) as Quotation[])
     setRepairInvoices((invoicesRes.data ?? []) as RepairInvoice[])
+    setPayments((paymentsRes.data ?? []) as Payment[])
     setLoading(false)
   }, [id])
 
@@ -630,6 +649,77 @@ export function CustomerProfilePage() {
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Payments History */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <h3 className="text-base font-semibold text-slate-900">Payments History</h3>
+          <Link
+            to="/admin/payments?tab=ledger"
+            className="text-sm font-medium text-slate-700 hover:text-slate-900 underline"
+          >
+            View Global Ledger
+          </Link>
+        </div>
+        {payments.length === 0 ? (
+          <div className="p-6 text-center">
+            <p className="text-sm text-slate-600">No payments recorded for this customer yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Payment Date</th>
+                  <th className="px-4 py-3">Linked Record</th>
+                  <th className="px-4 py-3">Mode</th>
+                  <th className="px-4 py-3">Reference</th>
+                  <th className="px-4 py-3 text-right">Amount (INR)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {payments.map((p) => {
+                  const inv = p.invoice_id
+                    ? repairInvoices.find((r) => r.id === p.invoice_id)
+                    : undefined
+                  const contract = p.contract_id
+                    ? contracts.find((c) => c.id === p.contract_id)
+                    : undefined
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 text-slate-900 whitespace-nowrap">{p.paid_on}</td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                        {p.invoice_id ? (
+                          <Link
+                            to={`/admin/repair-invoices/${p.invoice_id}`}
+                            className="underline decoration-slate-300 hover:decoration-slate-900"
+                          >
+                            {inv?.invoice_no || 'Repair Invoice'}
+                          </Link>
+                        ) : p.contract_id ? (
+                          <Link
+                            to={`/admin/contracts/${p.contract_id}`}
+                            className="underline decoration-slate-300 hover:decoration-slate-900"
+                          >
+                            {contract?.contract_no || 'AMC Contract'}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{p.method || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700">{p.reference || '—'}</td>
+                      <td className="px-4 py-3 text-right font-medium text-emerald-700 whitespace-nowrap">
+                        ₹ {formatINR(p.amount)}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
