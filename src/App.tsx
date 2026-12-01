@@ -23,6 +23,7 @@ import { RepairInvoiceFormPage } from './pages/admin/RepairInvoiceFormPage'
 import { RepairInvoiceDetailPage } from './pages/admin/RepairInvoiceDetailPage'
 import { RepairInvoicePrintPage } from './pages/admin/RepairInvoicePrintPage'
 import { PaymentsPage } from './pages/admin/PaymentsPage'
+import { ReportsPage } from './pages/admin/ReportsPage'
 import { ComingSoonPage } from './pages/admin/ComingSoonPage'
 import { WorkerHomePage } from './pages/worker/WorkerHomePage'
 import { WorkerVisitsPage } from './pages/worker/WorkerVisitsPage'
@@ -78,7 +79,7 @@ export default function App() {
               <Route path="repair-invoices/:id/pdf" element={<RepairInvoicePrintPage />} />
               <Route path="invoices" element={<Navigate to="/admin/repair-invoices" replace />} />
               <Route path="payments" element={<PaymentsPage />} />
-              <Route path="reports" element={<ComingSoonPage title="Reports" />} />
+              <Route path="reports" element={<ReportsPage />} />
               <Route path="settings" element={<ComingSoonPage title="Settings" />} />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Route>

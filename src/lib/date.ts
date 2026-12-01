@@ -62,3 +62,44 @@ export function formatTimestampIST(ts: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) return ts
   return date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
 }
+
+export function formatIndianDate(yyyyMmDd: string | null | undefined): string {
+  if (!yyyyMmDd) return '—'
+  const parts = yyyyMmDd.slice(0, 10).split('-')
+  if (parts.length !== 3) return yyyyMmDd
+  return `${parts[2]}/${parts[1]}/${parts[0]}`
+}
+
+export type DatePreset = 'this_month' | 'last_month' | 'last_3_months' | 'this_year' | 'all_time'
+
+export function getDateRangePresetIST(preset: DatePreset): { from: string; to: string } {
+  const today = getTodayIST()
+  const [yStr, mStr] = today.split('-')
+  const year = Number(yStr)
+  const month = Number(mStr) // 1..12
+
+  if (preset === 'all_time') {
+    return { from: '', to: '' }
+  }
+
+  if (preset === 'this_month') {
+    return { from: `${yStr}-${mStr}-01`, to: today }
+  }
+
+  if (preset === 'last_month') {
+    const start = new Date(Date.UTC(year, month - 2, 1))
+    const end = new Date(Date.UTC(year, month - 1, 0))
+    const fmt = (d: Date) =>
+      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+    return { from: fmt(start), to: fmt(end) }
+  }
+
+  if (preset === 'last_3_months') {
+    const start = new Date(Date.UTC(year, month - 3, 1))
+    const from = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}-01`
+    return { from, to: today }
+  }
+
+  // this_year (calendar year in IST)
+  return { from: `${yStr}-01-01`, to: today }
+}
