@@ -14,6 +14,7 @@ interface DailyServiceControlBoardProps {
   onChangeDate: (nextDate: string) => void
   filteredVisits: EnrichedVisit[]
   onQuickAssign?: (item: EnrichedVisit) => void
+  printDispatchUrl?: string
 }
 
 interface BoardSection {
@@ -31,6 +32,7 @@ export function DailyServiceControlBoard({
   onChangeDate,
   filteredVisits,
   onQuickAssign,
+  printDispatchUrl,
 }: DailyServiceControlBoardProps) {
   const isToday = selectedDate === todayIST
 
@@ -212,6 +214,15 @@ export function DailyServiceControlBoard({
           >
             Export Board CSV
           </button>
+
+          {printDispatchUrl && (
+            <Link
+              to={printDispatchUrl}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+            >
+              Print Dispatch Sheet
+            </Link>
+          )}
         </div>
       </div>
 

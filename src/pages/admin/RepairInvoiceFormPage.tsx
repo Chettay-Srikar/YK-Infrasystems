@@ -102,6 +102,7 @@ export function RepairInvoiceFormPage() {
 
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [partialCreatedId, setPartialCreatedId] = useState<string | null>(null)
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -328,7 +329,15 @@ export function RepairInvoiceFormPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    if (submitting) return
     setFormError(null)
+
+    if (!isEditing && partialCreatedId) {
+      setFormError(
+        'A draft repair invoice header was already created. Open the created draft to finish saving line items instead of submitting a duplicate.'
+      )
+      return
+    }
 
     if (existingInvoice?.status === 'approved') {
       setFormError('Approved invoices are immutable and cannot be modified.')
@@ -496,8 +505,9 @@ export function RepairInvoiceFormPage() {
 
         if (insertItemsError) {
           setSubmitting(false)
+          setPartialCreatedId(newInvoiceId)
           setFormError(
-            `Invoice header created, but saving line items failed: ${formatInvoiceError(insertItemsError)}`
+            `Partial save: Invoice header was created, but saving line items failed (${formatInvoiceError(insertItemsError)}). Open the created draft below to add line items without creating a duplicate.`
           )
           return
         }
@@ -590,9 +600,17 @@ export function RepairInvoiceFormPage() {
       {formError && (
         <div
           role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 space-y-2"
         >
-          {formError}
+          <p>{formError}</p>
+          {partialCreatedId && (
+            <Link
+              to={`/admin/repair-invoices/${partialCreatedId}/edit`}
+              className="inline-block rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              Open Created Invoice Draft →
+            </Link>
+          )}
         </div>
       )}
 

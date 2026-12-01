@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { Profile } from '../../types/database'
+import { PaginationBar } from '../../components/PaginationBar'
+
+const PAGE_SIZE = 25
 
 interface VisitCountRow {
   worker_id: string | null
@@ -20,6 +23,7 @@ export function WorkersPage() {
 
   const [search, setSearch] = useState('')
   const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all')
+  const [currentPage, setCurrentPage] = useState(1)
 
   const [confirmDeactivate, setConfirmDeactivate] = useState<Profile | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
@@ -34,7 +38,10 @@ export function WorkersPage() {
         .select('id, full_name, phone, role, is_active, created_at')
         .eq('role', 'worker')
         .order('full_name', { ascending: true }),
-      supabase.from('v_visits').select('worker_id, effective_status'),
+      supabase
+        .from('v_visits')
+        .select('worker_id, effective_status')
+        .not('worker_id', 'is', null),
     ])
 
     if (workersRes.error) {
@@ -79,6 +86,17 @@ export function WorkersPage() {
       return true
     })
   }, [workers, search, activeFilter])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [search, activeFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filteredWorkers.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedWorkers = useMemo(
+    () => filteredWorkers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredWorkers, safePage]
+  )
 
   async function handleSetActive(worker: Profile, nextActive: boolean) {
     setUpdatingId(worker.id)
@@ -203,7 +221,7 @@ export function WorkersPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredWorkers.map((worker) => {
+              {pagedWorkers.map((worker) => {
                 const counts = visitCounts.get(worker.id) ?? { total: 0, overdue: 0 }
                 const isBusy = updatingId === worker.id
 
@@ -272,6 +290,16 @@ export function WorkersPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredWorkers.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredWorkers.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="workers"
+        />
       )}
 
       {/* Deactivate Confirmation Dialog */}

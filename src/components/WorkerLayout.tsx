@@ -1,7 +1,10 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { Suspense } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useNotifications } from '../context/NotificationContext'
 import { NotificationBell } from './NotificationBell'
+import { ErrorBoundary } from './ErrorBoundary'
+import { RouteLoader } from './RouteLoader'
 
 const workerNavItems = [
   { to: '/worker', label: 'Dashboard', end: true },
@@ -12,6 +15,7 @@ const workerNavItems = [
 export function WorkerLayout() {
   const { profile, user, signOut } = useAuth()
   const { unreadCount } = useNotifications()
+  const location = useLocation()
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -58,7 +62,11 @@ export function WorkerLayout() {
       </header>
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-5 pb-24 sm:pb-8">
-        <Outlet />
+        <ErrorBoundary scope="route" resetKey={location.pathname}>
+          <Suspense fallback={<RouteLoader />}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Mobile bottom navigation for easy one-handed use on site */}

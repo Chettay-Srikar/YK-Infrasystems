@@ -14,12 +14,15 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+import { PaginationBar } from '../../components/PaginationBar'
 import {
   evaluateVisitReport,
   exportOperationsVisitsCSV,
   formatGeneratorLabel,
   type EnrichedVisit,
 } from '../../components/operations/operationsTypes'
+
+const PAGE_SIZE = 25
 
 const EFFECTIVE_VISIT_STATUSES: EffectiveVisitStatus[] = [
   'overdue',
@@ -53,6 +56,7 @@ export function VisitsPage() {
   const [dateTo, setDateTo] = useState(() => searchParams.get('dateTo') ?? '')
   const [completedDate, setCompletedDate] = useState(() => searchParams.get('completedDate') ?? '')
   const [awaitingOnly, setAwaitingOnly] = useState(() => searchParams.get('awaiting') === '1')
+  const [currentPage, setCurrentPage] = useState(1)
 
   // Bulk assignment state (eligible non-completed visits only)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -102,7 +106,10 @@ export function VisitsPage() {
           .select('*')
           .order('scheduled_date', { ascending: true })
           .order('visit_no', { ascending: true }),
-        supabase.from('v_contracts').select('*').order('contract_no', { ascending: true }),
+        supabase
+          .from('v_contracts')
+          .select('id, contract_no, customer_id, generator_id, start_date, end_date, effective_status')
+          .order('contract_no', { ascending: true }),
         supabase
           .from('customers')
           .select('id, name, customer_code, site_location')
@@ -329,6 +336,28 @@ export function VisitsPage() {
       dateTo ||
       completedDate ||
       awaitingOnly
+  )
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [
+    search,
+    statusFilter,
+    customerFilter,
+    generatorFilter,
+    contractFilter,
+    workerFilter,
+    dateFrom,
+    dateTo,
+    completedDate,
+    awaitingOnly,
+  ])
+
+  const totalPages = Math.max(1, Math.ceil(filteredVisits.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedVisits = useMemo(
+    () => filteredVisits.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredVisits, safePage]
   )
 
   function clearFilters() {
@@ -843,7 +872,7 @@ export function VisitsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredVisits.map((item) => {
+              {pagedVisits.map((item) => {
                 const { visit, contract, customer: cust, generator: gen, worker } = item
                 const isCompleted = visit.status === 'completed'
                 const isChecked = selectedIdSet.has(visit.id)
@@ -919,6 +948,16 @@ export function VisitsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredVisits.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredVisits.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="visits"
+        />
       )}
 
       {/* Confirmation Dialog for Bulk Assignment / Unassignment */}

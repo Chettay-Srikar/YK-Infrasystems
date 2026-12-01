@@ -81,7 +81,9 @@ export function ServiceOperationsPage() {
           .select('*')
           .order('scheduled_date', { ascending: true })
           .order('visit_no', { ascending: true }),
-        supabase.from('v_contracts').select('*'),
+        supabase
+          .from('v_contracts')
+          .select('id, contract_no, customer_id, generator_id, start_date, end_date, effective_status'),
         supabase
           .from('customers')
           .select('id, customer_code, name, contact_person, phone, site_location')
@@ -322,6 +324,17 @@ export function ServiceOperationsPage() {
   function handleExportFiltered() {
     exportOperationsVisitsCSV(`service-operations-${todayIST}.csv`, filteredVisits)
   }
+
+  const dispatchPrintUrl = useMemo(() => {
+    const params = new URLSearchParams()
+    params.set('date', boardDate)
+    if (statusFilter) params.set('status', statusFilter)
+    if (workerFilter) params.set('worker', workerFilter)
+    if (customerFilter) params.set('customer', customerFilter)
+    if (generatorFilter) params.set('generator', generatorFilter)
+    if (search.trim()) params.set('q', search.trim())
+    return `/admin/service-operations/dispatch-print?${params.toString()}`
+  }, [boardDate, statusFilter, workerFilter, customerFilter, generatorFilter, search])
 
   return (
     <div className="space-y-6">
@@ -677,6 +690,7 @@ export function ServiceOperationsPage() {
                 }}
                 filteredVisits={filteredVisits}
                 onQuickAssign={(item) => setQuickAssignTarget(item)}
+                printDispatchUrl={dispatchPrintUrl}
               />
 
               <WorkerWorkloadPanel

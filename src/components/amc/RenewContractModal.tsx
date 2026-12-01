@@ -64,9 +64,15 @@ export function RenewContractModal({
   const [defaultWorkerId, setDefaultWorkerId] = useState(oldContract.default_worker_id ?? '')
   const [termsText, setTermsText] = useState(parseTerms(oldContract.terms).join('\n'))
 
-  const [step, setStep] = useState<'edit' | 'confirm'>('edit')
+  const [step, setStep] = useState<'edit' | 'confirm' | 'partial'>('edit')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [partialState, setPartialState] = useState<{
+    newContractId: string
+    oldUpdateFailed: boolean
+    quotationLinkFailed: boolean
+    issues: string[]
+  } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -203,25 +209,61 @@ export function RenewContractModal({
 
     const newContractId = (created as { id: string }).id
 
+    await runFollowUpUpdates(newContractId, true, Boolean(selectedQuotationId))
+  }
+
+  async function runFollowUpUpdates(
+    newContractId: string,
+    needOldUpdate: boolean,
+    needQuotationLink: boolean
+  ) {
+    setSubmitting(true)
+    setError(null)
+
+    let oldUpdateFailed = false
+    let quotationLinkFailed = false
+    const issues: string[] = []
+
     // 2. Mark previous contract status = 'renewed'
-    const { error: oldUpdateError } = await supabase
-      .from('amc_contracts')
-      .update({ status: 'renewed' })
-      .eq('id', oldContract.id)
+    if (needOldUpdate) {
+      const { error: oldUpdateError } = await supabase
+        .from('amc_contracts')
+        .update({ status: 'renewed' })
+        .eq('id', oldContract.id)
+
+      if (oldUpdateError) {
+        oldUpdateFailed = true
+        issues.push(
+          `Could not mark previous contract ${oldContract.contract_no} as Renewed: ${oldUpdateError.message}`
+        )
+      }
+    }
 
     // 3. Link approved quotation.converted_contract_id if selected (permitted by trg_quotation_a_lock)
-    if (selectedQuotationId) {
-      await supabase
+    if (needQuotationLink && selectedQuotationId) {
+      const { error: quoteLinkError } = await supabase
         .from('quotations')
         .update({ converted_contract_id: newContractId })
         .eq('id', selectedQuotationId)
+
+      if (quoteLinkError) {
+        quotationLinkFailed = true
+        issues.push(
+          `Could not link approved quotation to the new contract: ${quoteLinkError.message}`
+        )
+      }
     }
 
     setSubmitting(false)
 
-    if (oldUpdateError) {
-      // New contract succeeded; still open it cleanly
-      onRenewed(newContractId)
+    if (oldUpdateFailed || quotationLinkFailed) {
+      setPartialState({
+        newContractId,
+        oldUpdateFailed,
+        quotationLinkFailed,
+        issues,
+      })
+      setStep('partial')
       return
     }
 
@@ -274,6 +316,51 @@ export function RenewContractModal({
 
           {loadingRefs ? (
             <p className="text-sm text-slate-600 text-center py-6">Loading renewal options...</p>
+          ) : step === 'partial' && partialState ? (
+            <div className="space-y-4">
+              <div
+                role="alert"
+                className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 space-y-2"
+              >
+                <p className="font-semibold">
+                  Partial Completion — New Renewal Contract Was Created
+                </p>
+                <p>
+                  The new AMC contract has been created in the database (so do not re-create it),
+                  but one or more follow-up linkage updates did not complete:
+                </p>
+                <ul className="list-disc pl-5 text-xs space-y-1">
+                  {partialState.issues.map((msg, idx) => (
+                    <li key={idx}>{msg}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-3 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() =>
+                    void runFollowUpUpdates(
+                      partialState.newContractId,
+                      partialState.oldUpdateFailed,
+                      partialState.quotationLinkFailed
+                    )
+                  }
+                  className="rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                >
+                  {submitting ? 'Retrying...' : 'Retry Follow-up Updates'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => onRenewed(partialState.newContractId)}
+                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                >
+                  Open New Contract
+                </button>
+              </div>
+            </div>
           ) : step === 'confirm' ? (
             <div className="space-y-5">
               <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

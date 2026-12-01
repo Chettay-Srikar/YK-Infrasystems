@@ -12,6 +12,9 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+import { PaginationBar } from '../../components/PaginationBar'
+
+const PAGE_SIZE = 25
 
 const INVOICE_STATUSES: InvoiceStatus[] = ['draft', 'submitted', 'approved', 'rejected']
 const PAYMENT_STATUSES: PaymentStatus[] = ['unpaid', 'partially_paid', 'paid']
@@ -45,36 +48,55 @@ export function RepairInvoicesPage() {
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [sortBy, setSortBy] = useState<SortKey>('date_desc')
+  const [currentPage, setCurrentPage] = useState(1)
 
   const fetchData = useCallback(async () => {
     setLoading(true)
     setError(null)
 
-    const [invRes, custRes, genRes, visitRes, payRes] = await Promise.all([
-      supabase.from('repair_invoices').select('*').order('created_at', { ascending: false }),
+    const [invRes, custRes, genRes, payRes] = await Promise.all([
+      supabase
+        .from('repair_invoices')
+        .select(
+          'id, invoice_no, status, visit_id, contract_id, customer_id, generator_id, labour_charges, additional_charges, tax_rate, gst_type, materials_total, subtotal, cgst, sgst, igst, total, approved_at, created_at'
+        )
+        .order('created_at', { ascending: false }),
       supabase.from('customers').select('id, name, customer_code').order('name', { ascending: true }),
       supabase
         .from('generators')
         .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date'),
-      supabase.from('v_visits').select('id, visit_no, scheduled_date, contract_id'),
       supabase.from('payments').select('id, invoice_id, amount').not('invoice_id', 'is', null),
     ])
 
-    if (invRes.error || custRes.error || genRes.error || visitRes.error || payRes.error) {
+    if (invRes.error || custRes.error || genRes.error || payRes.error) {
       setError(
         invRes.error?.message ||
           custRes.error?.message ||
           genRes.error?.message ||
-          visitRes.error?.message ||
           payRes.error?.message ||
           'Failed to load repair invoices.'
       )
       setInvoices([])
     } else {
-      setInvoices((invRes.data ?? []) as RepairInvoice[])
+      const loadedInvoices = (invRes.data ?? []) as RepairInvoice[]
+      const visitIds = Array.from(
+        new Set(loadedInvoices.map((i) => i.visit_id).filter((x): x is string => Boolean(x)))
+      )
+      let loadedVisits: VisitView[] = []
+      if (visitIds.length > 0) {
+        const visitRes = await supabase
+          .from('v_visits')
+          .select('id, visit_no, scheduled_date, contract_id')
+          .in('id', visitIds)
+        if (!visitRes.error && visitRes.data) {
+          loadedVisits = visitRes.data as VisitView[]
+        }
+      }
+
+      setInvoices(loadedInvoices)
       setCustomers((custRes.data ?? []) as Customer[])
       setGenerators((genRes.data ?? []) as Generator[])
-      setVisits((visitRes.data ?? []) as VisitView[])
+      setVisits(loadedVisits)
       setPayments((payRes.data ?? []) as Payment[])
     }
 
@@ -188,6 +210,17 @@ export function RepairInvoicesPage() {
 
   const hasActiveFilters = Boolean(
     search || statusFilter || paymentStatusFilter || customerFilter || dateFrom || dateTo
+  )
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [search, statusFilter, paymentStatusFilter, customerFilter, dateFrom, dateTo, sortBy])
+
+  const totalPages = Math.max(1, Math.ceil(filteredInvoices.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedInvoices = useMemo(
+    () => filteredInvoices.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredInvoices, safePage]
   )
 
   return (
@@ -364,7 +397,7 @@ export function RepairInvoicesPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredInvoices.map((inv) => {
+              {pagedInvoices.map((inv) => {
                 const cust = customerMap.get(inv.customer_id)
                 const gen = inv.generator_id ? generatorMap.get(inv.generator_id) : undefined
                 const visit = inv.visit_id ? visitMap.get(inv.visit_id) : undefined
@@ -456,6 +489,16 @@ export function RepairInvoicesPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredInvoices.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredInvoices.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="repair invoices"
+        />
       )}
     </div>
   )

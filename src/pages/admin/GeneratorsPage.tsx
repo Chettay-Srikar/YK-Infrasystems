@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { GeneratorWithCustomer } from '../../types/database'
+import { PaginationBar } from '../../components/PaginationBar'
+
+const PAGE_SIZE = 25
 
 export function GeneratorsPage() {
   const [generators, setGenerators] = useState<GeneratorWithCustomer[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
 
   const fetchGenerators = useCallback(async () => {
     setLoading(true)
@@ -59,6 +63,13 @@ export function GeneratorsPage() {
     })
   }, [generators, search])
 
+  const totalPages = Math.max(1, Math.ceil(filteredGenerators.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedGenerators = useMemo(
+    () => filteredGenerators.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredGenerators, safePage]
+  )
+
   return (
     <div className="space-y-4">
       <div>
@@ -70,7 +81,10 @@ export function GeneratorsPage() {
         <input
           type="search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value)
+            setCurrentPage(1)
+          }}
           placeholder="Search by customer, manufacturer, model, kVA, or serial number..."
           className="w-full max-w-md rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
         />
@@ -115,7 +129,7 @@ export function GeneratorsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredGenerators.map((gen) => (
+              {pagedGenerators.map((gen) => (
                 <tr key={gen.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3 font-medium text-slate-900">
                     {gen.customers ? (
@@ -141,6 +155,16 @@ export function GeneratorsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredGenerators.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredGenerators.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="generators"
+        />
       )}
     </div>
   )

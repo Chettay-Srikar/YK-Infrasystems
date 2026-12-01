@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { Customer, Generator, Quotation, QuotationStatus } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+import { PaginationBar } from '../../components/PaginationBar'
+
+const PAGE_SIZE = 25
 
 const QUOTATION_STATUSES: QuotationStatus[] = ['draft', 'sent', 'approved', 'rejected', 'expired']
 
@@ -19,6 +22,7 @@ export function QuotationsPage() {
   const [statusFilter, setStatusFilter] = useState('')
   const [customerFilter, setCustomerFilter] = useState('')
   const [sortBy, setSortBy] = useState<SortKey>('date_desc')
+  const [currentPage, setCurrentPage] = useState(1)
 
   const [confirmApprove, setConfirmApprove] = useState<Quotation | null>(null)
   const [approving, setApproving] = useState(false)
@@ -30,7 +34,12 @@ export function QuotationsPage() {
     setError(null)
 
     const [qRes, custRes, genRes] = await Promise.all([
-      supabase.from('quotations').select('*').order('created_at', { ascending: false }),
+      supabase
+        .from('quotations')
+        .select(
+          'id, quotation_no, version, parent_quotation_id, status, customer_id, generator_id, quote_date, start_date, end_date, duration_months, visits_count, tax_rate, gst_type, subtotal, cgst, sgst, igst, total, converted_contract_id, created_at'
+        )
+        .order('created_at', { ascending: false }),
       supabase.from('customers').select('id, name, customer_code').order('name', { ascending: true }),
       supabase
         .from('generators')
@@ -114,6 +123,17 @@ export function QuotationsPage() {
   }, [quotations, search, statusFilter, customerFilter, sortBy, customerMap, generatorMap])
 
   const hasActiveFilters = Boolean(search || statusFilter || customerFilter)
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [search, statusFilter, customerFilter, sortBy])
+
+  const totalPages = Math.max(1, Math.ceil(filteredQuotations.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedQuotations = useMemo(
+    () => filteredQuotations.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredQuotations, safePage]
+  )
 
   async function handleApprove() {
     if (!confirmApprove || approving) return
@@ -292,7 +312,7 @@ export function QuotationsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredQuotations.map((q) => {
+              {pagedQuotations.map((q) => {
                 const cust = customerMap.get(q.customer_id)
                 const gen = generatorMap.get(q.generator_id)
                 const isApproved = q.status === 'approved'
@@ -385,6 +405,16 @@ export function QuotationsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredQuotations.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredQuotations.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="quotations"
+        />
       )}
 
       {/* Approve Confirmation Dialog */}

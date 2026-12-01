@@ -3,12 +3,16 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { Customer } from '../../types/database'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
+import { PaginationBar } from '../../components/PaginationBar'
+
+const PAGE_SIZE = 25
 
 export function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
 
@@ -54,6 +58,13 @@ export function CustomersPage() {
     })
   }, [customers, search])
 
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const pagedCustomers = useMemo(
+    () => filteredCustomers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredCustomers, safePage]
+  )
+
   function handleOpenAdd() {
     setEditingCustomer(null)
     setModalOpen(true)
@@ -90,7 +101,10 @@ export function CustomersPage() {
         <input
           type="search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value)
+            setCurrentPage(1)
+          }}
           placeholder="Search by code, name, contact person, phone, email, GST, or site..."
           className="w-full max-w-md rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
         />
@@ -141,7 +155,7 @@ export function CustomersPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredCustomers.map((customer) => (
+              {pagedCustomers.map((customer) => (
                 <tr key={customer.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                     {customer.customer_code || '—'}
@@ -182,6 +196,16 @@ export function CustomersPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && filteredCustomers.length > 0 && (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredCustomers.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="customers"
+        />
       )}
 
       {modalOpen && (

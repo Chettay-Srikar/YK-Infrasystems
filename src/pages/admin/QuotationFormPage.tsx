@@ -115,6 +115,7 @@ export function QuotationFormPage() {
 
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [partialCreatedId, setPartialCreatedId] = useState<string | null>(null)
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -189,10 +190,10 @@ export function QuotationFormPage() {
       setItems(
         qItems.length > 0
           ? qItems.map((it) => ({
-              key: it.id,
-              description: it.description,
-              amount: String(it.amount),
-            }))
+            key: it.id,
+            description: it.description,
+            amount: String(it.amount),
+          }))
           : [createEmptyItem()]
       )
     } else if (renewFromContractId) {
@@ -243,12 +244,12 @@ export function QuotationFormPage() {
 
         const genLabel = gen
           ? [
-              gen.manufacturer,
-              gen.model,
-              gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
-            ]
-              .filter(Boolean)
-              .join(' ') || 'Generator'
+            gen.manufacturer,
+            gen.model,
+            gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+          ]
+            .filter(Boolean)
+            .join(' ') || 'Generator'
           : 'Generator'
 
         setItems([
@@ -335,7 +336,15 @@ export function QuotationFormPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    if (submitting) return
     setFormError(null)
+
+    if (!isEditing && partialCreatedId) {
+      setFormError(
+        'A draft quotation header was already created. Open the created draft to finish saving line items instead of submitting a duplicate.'
+      )
+      return
+    }
 
     if (existingQuotation?.status === 'approved') {
       setFormError('Approved quotations are frozen and cannot be modified.')
@@ -500,8 +509,9 @@ export function QuotationFormPage() {
       setSubmitting(false)
 
       if (insertItemsError) {
+        setPartialCreatedId(newQuotationId)
         setFormError(
-          `Quotation header was created, but saving line items failed: ${formatQuotationError(insertItemsError)}`
+          `Partial save: Quotation header was created, but saving line items failed (${formatQuotationError(insertItemsError)}). Open the created draft below to add line items without creating a duplicate.`
         )
         return
       }
@@ -581,8 +591,8 @@ export function QuotationFormPage() {
             {isEditing && existingQuotation
               ? `Edit Quotation ${existingQuotation.quotation_no} (v${existingQuotation.version})`
               : renewSourceContract
-              ? 'Create Renewal Quotation'
-              : 'Create Quotation'}
+                ? 'Create Renewal Quotation'
+                : 'Create Quotation'}
           </h2>
           {existingQuotation && <StatusBadge status={existingQuotation.status} />}
         </div>
@@ -617,9 +627,17 @@ export function QuotationFormPage() {
       {formError && (
         <div
           role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 space-y-2"
         >
-          {formError}
+          <p>{formError}</p>
+          {partialCreatedId && (
+            <Link
+              to={`/admin/quotations/${partialCreatedId}/edit`}
+              className="inline-block rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              Open Created Quotation Draft →
+            </Link>
+          )}
         </div>
       )}
 
