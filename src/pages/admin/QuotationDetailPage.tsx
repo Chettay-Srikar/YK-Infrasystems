@@ -103,21 +103,21 @@ export function QuotationDetailPage() {
       supabase.from('company_settings').select('*').eq('id', 1).maybeSingle(),
       q.status === 'approved' && !q.converted_contract_id
         ? supabase
-            .from('v_contracts')
-            .select('*')
-            .eq('customer_id', q.customer_id)
-            .eq('generator_id', q.generator_id)
-            .neq('status', 'cancelled')
-            .order('end_date', { ascending: false })
+          .from('v_contracts')
+          .select('*')
+          .eq('customer_id', q.customer_id)
+          .eq('generator_id', q.generator_id)
+          .neq('status', 'cancelled')
+          .order('end_date', { ascending: false })
         : Promise.resolve({ data: [], error: null }),
     ])
 
     if (itemsRes.error || custRes.error || genRes.error) {
       setError(
         itemsRes.error?.message ||
-          custRes.error?.message ||
-          genRes.error?.message ||
-          'Failed to load related quotation details.'
+        custRes.error?.message ||
+        genRes.error?.message ||
+        'Failed to load related quotation details.'
       )
     } else {
       setItems((itemsRes.data ?? []) as QuotationItem[])
@@ -674,11 +674,10 @@ export function QuotationDetailPage() {
               <Link
                 key={v.id}
                 to={`/admin/quotations/${v.id}`}
-                className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm ${
-                  v.id === quotation.id
+                className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm ${v.id === quotation.id
                     ? 'border-slate-900 bg-slate-900 text-white'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 <span>v{v.version}</span>
                 <span className="text-xs opacity-80 capitalize">({v.status})</span>

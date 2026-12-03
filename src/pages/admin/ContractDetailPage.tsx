@@ -122,10 +122,10 @@ export function ContractDetailPage() {
     if (custRes.error || genRes.error || visitsRes.error || workersRes.error) {
       setError(
         custRes.error?.message ||
-          genRes.error?.message ||
-          visitsRes.error?.message ||
-          workersRes.error?.message ||
-          'Failed to load related contract details.'
+        genRes.error?.message ||
+        visitsRes.error?.message ||
+        workersRes.error?.message ||
+        'Failed to load related contract details.'
       )
     } else {
       setCustomer((custRes.data as Customer | null) ?? null)

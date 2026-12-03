@@ -139,11 +139,11 @@ export function CustomerProfilePage() {
     ) {
       setError(
         generatorsRes.error?.message ||
-          contractsRes.error?.message ||
-          quotationsRes.error?.message ||
-          invoicesRes.error?.message ||
-          paymentsRes.error?.message ||
-          'Failed to load data.'
+        contractsRes.error?.message ||
+        quotationsRes.error?.message ||
+        invoicesRes.error?.message ||
+        paymentsRes.error?.message ||
+        'Failed to load data.'
       )
       setCustomer(customerRes.data as Customer)
       setGenerators([])
@@ -581,11 +581,10 @@ export function CustomerProfilePage() {
                   key={tab.key}
                   type="button"
                   onClick={() => setContractCategory(tab.key)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer border ${
-                    active
+                  className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer border ${active
                       ? 'border-slate-900 bg-slate-900 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
+                    }`}
                 >
                   {tab.label} ({contractCategoryCounts[tab.key]})
                 </button>
@@ -620,12 +619,12 @@ export function CustomerProfilePage() {
                   const gen = generatorById.get(c.generator_id)
                   const genLabel = gen
                     ? [
-                        gen.manufacturer,
-                        gen.model,
-                        gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' ') || 'Generator'
+                      gen.manufacturer,
+                      gen.model,
+                      gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || 'Generator'
                     : '—'
                   const stats = visitStatsByContract.get(c.id) ?? { total: 0, completed: 0 }
                   const isRenewed =

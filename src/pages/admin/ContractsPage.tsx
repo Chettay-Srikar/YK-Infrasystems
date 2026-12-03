@@ -94,9 +94,9 @@ export function ContractsPage() {
     if (contractsRes.error || customersRes.error || generatorsRes.error) {
       setError(
         contractsRes.error?.message ||
-          customersRes.error?.message ||
-          generatorsRes.error?.message ||
-          'Failed to load AMC contracts.'
+        customersRes.error?.message ||
+        generatorsRes.error?.message ||
+        'Failed to load AMC contracts.'
       )
       setContracts([])
     } else {
@@ -170,14 +170,14 @@ export function ContractsPage() {
       const matchingRenewalQuote =
         !isRenewed && c.status !== 'cancelled'
           ? quotations.find(
-              (q) =>
-                q.customer_id === c.customer_id &&
-                q.generator_id === c.generator_id &&
-                q.converted_contract_id === null &&
-                q.status !== 'rejected' &&
-                q.status !== 'expired' &&
-                q.start_date > c.end_date
-            ) ?? null
+            (q) =>
+              q.customer_id === c.customer_id &&
+              q.generator_id === c.generator_id &&
+              q.converted_contract_id === null &&
+              q.status !== 'rejected' &&
+              q.status !== 'expired' &&
+              q.start_date > c.end_date
+          ) ?? null
           : null
 
       return {
@@ -455,22 +455,20 @@ export function ContractsPage() {
         <button
           type="button"
           onClick={() => handleSwitchView('list')}
-          className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${
-            activeView === 'list'
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${activeView === 'list'
               ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
+            }`}
         >
           AMC Overview & Contracts ({contracts.length})
         </button>
         <button
           type="button"
           onClick={() => handleSwitchView('renewal_queue')}
-          className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${
-            activeView === 'renewal_queue'
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${activeView === 'renewal_queue'
               ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
+            }`}
         >
           Renewal Queue ({totalAttentionQueueCount})
         </button>
@@ -536,23 +534,20 @@ export function ContractsPage() {
                       setQuickFilter((prev) => (prev === card.key ? '' : card.key))
                       setPage(1)
                     }}
-                    className={`text-left rounded-lg border p-3.5 cursor-pointer ${
-                      isSelected
+                    className={`text-left rounded-lg border p-3.5 cursor-pointer ${isSelected
                         ? 'border-slate-900 bg-slate-900 text-white'
                         : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
+                      }`}
                   >
                     <p
-                      className={`text-xs font-medium uppercase tracking-wide ${
-                        isSelected ? 'text-slate-300' : 'text-slate-500'
-                      }`}
+                      className={`text-xs font-medium uppercase tracking-wide ${isSelected ? 'text-slate-300' : 'text-slate-500'
+                        }`}
                     >
                       {card.label}
                     </p>
                     <p
-                      className={`mt-1 text-2xl font-semibold ${
-                        isSelected ? 'text-white' : card.tone
-                      }`}
+                      className={`mt-1 text-2xl font-semibold ${isSelected ? 'text-white' : card.tone
+                        }`}
                     >
                       {card.count}
                     </p>
@@ -738,8 +733,8 @@ export function ContractsPage() {
                       const gen = generatorMap.get(contract.generator_id)
                       const genLabel = gen
                         ? [gen.manufacturer, gen.model, gen.kva ? `${gen.kva} kVA` : null]
-                            .filter(Boolean)
-                            .join(' · ')
+                          .filter(Boolean)
+                          .join(' · ')
                         : '—'
 
                       return (
@@ -855,11 +850,10 @@ export function ContractsPage() {
                   key={b.key}
                   type="button"
                   onClick={() => setQueueBucket(b.key)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium border cursor-pointer ${
-                    queueBucket === b.key
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium border cursor-pointer ${queueBucket === b.key
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   {b.label}
                 </button>
@@ -921,8 +915,8 @@ export function ContractsPage() {
                         <td className="px-4 py-3 text-slate-700">
                           {gen
                             ? [gen.manufacturer, gen.model, gen.kva ? `${gen.kva} kVA` : null]
-                                .filter(Boolean)
-                                .join(' · ') || '—'
+                              .filter(Boolean)
+                              .join(' · ') || '—'
                             : '—'}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-slate-700">
