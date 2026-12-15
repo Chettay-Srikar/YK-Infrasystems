@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useNotifications } from '../context/NotificationContext'
+import { useToast } from '../context/ToastContext'
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../components/DeleteActionButton'
 import { formatTimestampIST } from '../lib/date'
 import {
   getNotificationMeta,
@@ -24,8 +27,17 @@ type FilterKey = 'all' | 'unread' | NotificationCategory
 
 export function NotificationsPage() {
   const { profile } = useAuth()
-  const { notifications, unreadCount, loading, error, refresh, markAsRead, markAllAsRead } =
-    useNotifications()
+  const {
+    notifications,
+    unreadCount,
+    loading,
+    error,
+    refresh,
+    markAsRead,
+    markAllAsRead,
+    deleteNotification,
+  } = useNotifications()
+  const { showToast } = useToast()
   const navigate = useNavigate()
 
   const isAdmin = profile?.role === 'admin'
@@ -35,6 +47,10 @@ export function NotificationsPage() {
   const [syncing, setSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
+
+  const [deleteTarget, setDeleteTarget] = useState<NotificationRecord | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const filterTabs: { key: FilterKey; label: string }[] = isAdmin
     ? [
@@ -100,6 +116,26 @@ export function NotificationsPage() {
       if (!isAdmin && !item.link.startsWith('/worker')) return
       navigate(item.link)
     }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteNotification(deleteTarget.id)
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    showToast(result.message, 'success')
   }
 
   return (
@@ -283,6 +319,16 @@ export function NotificationsPage() {
                         Mark Read
                       </button>
                     )}
+                    {isAdmin && (
+                      <DeleteActionButton
+                        recordLabel={item.title}
+                        className="text-xs"
+                        onClick={() => {
+                          setDeleteError(null)
+                          setDeleteTarget(item)
+                        }}
+                      />
+                    )}
                   </div>
                 </div>
               )
@@ -316,6 +362,19 @@ export function NotificationsPage() {
           )}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={deleteTarget ? deleteTarget.title : 'Notification'}
+        recordDetails={deleteTarget?.body ?? null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

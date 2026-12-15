@@ -23,6 +23,7 @@ const ADMIN_SMOKE_ROUTES: { path: string; heading: RegExp }[] = [
   { path: '/admin/quotations', heading: /Quotations/i },
   { path: `/admin/quotations/${MOCK_IDS.quotationId}`, heading: /QTN-E2E-0001/i },
   { path: '/admin/repair-invoices', heading: /Repair Invoices/i },
+  { path: '/admin/materials', heading: /Materials & Spare Parts/i },
   { path: `/admin/repair-invoices/${MOCK_IDS.invoiceId}`, heading: /INV-E2E-0001/i },
   { path: '/admin/payments', heading: /Payments/i },
   { path: '/admin/reports', heading: /Reports/i },

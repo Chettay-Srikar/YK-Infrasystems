@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { NotificationProvider } from './context/NotificationContext'
+import { ToastProvider } from './context/ToastContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminLayout } from './components/AdminLayout'
 import { WorkerLayout } from './components/WorkerLayout'
@@ -62,6 +63,9 @@ const WorkerDetailPage = lazy(() =>
 const RepairInvoicesPage = lazy(() =>
   import('./pages/admin/RepairInvoicesPage').then((m) => ({ default: m.RepairInvoicesPage }))
 )
+const MaterialsPage = lazy(() =>
+  import('./pages/admin/MaterialsPage').then((m) => ({ default: m.MaterialsPage }))
+)
 const RepairInvoiceFormPage = lazy(() =>
   import('./pages/admin/RepairInvoiceFormPage').then((m) => ({ default: m.RepairInvoiceFormPage }))
 )
@@ -121,9 +125,10 @@ function RootRedirect() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <NotificationProvider>
-          <Suspense fallback={<RouteLoader />}>
+      <ToastProvider>
+        <AuthProvider>
+          <NotificationProvider>
+            <Suspense fallback={<RouteLoader />}>
             <Routes>
               <Route path="/" element={<RootRedirect />} />
               <Route path="/login" element={<LoginPage />} />
@@ -151,6 +156,7 @@ export default function App() {
                   <Route path="workers" element={<WorkersPage />} />
                   <Route path="workers/:id" element={<WorkerDetailPage />} />
                   <Route path="repair-invoices" element={<RepairInvoicesPage />} />
+                  <Route path="materials" element={<MaterialsPage />} />
                   <Route path="repair-invoices/new" element={<RepairInvoiceFormPage />} />
                   <Route path="repair-invoices/:id" element={<RepairInvoiceDetailPage />} />
                   <Route path="repair-invoices/:id/edit" element={<RepairInvoiceFormPage />} />
@@ -180,9 +186,10 @@ export default function App() {
 
               <Route path="*" element={<RootRedirect />} />
             </Routes>
-          </Suspense>
-        </NotificationProvider>
-      </AuthProvider>
+            </Suspense>
+          </NotificationProvider>
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   )
 }

@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { AmcContractView, Customer, Profile, VisitView } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
 import { formatTimestampIST } from '../../lib/date'
 
 export function WorkerDetailPage() {
@@ -16,6 +18,7 @@ export function WorkerDetailPage() {
   const [error, setError] = useState<string | null>(null)
 
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
+  const [restrictedDeleteOpen, setRestrictedDeleteOpen] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -179,25 +182,38 @@ export function WorkerDetailPage() {
               </span>
             )}
           </div>
-          {worker.is_active ? (
-            <button
-              type="button"
-              disabled={updating}
-              onClick={() => setConfirmDeactivate(true)}
-              className="rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer self-start sm:self-auto"
-            >
-              Deactivate Worker
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={updating}
-              onClick={() => void handleToggleActive(true)}
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer self-start sm:self-auto"
-            >
-              {updating ? 'Activating...' : 'Activate Worker'}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {worker.is_active ? (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => setConfirmDeactivate(true)}
+                className="rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+              >
+                Deactivate Worker
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => void handleToggleActive(true)}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {updating ? 'Activating...' : 'Activate Worker'}
+              </button>
+            )}
+            <DeleteActionButton
+              variant="button"
+              label="Delete Worker"
+              recordLabel={worker.full_name || 'Worker'}
+              restrictedReason={
+                visits.length > 0
+                  ? `Cannot delete worker "${worker.full_name || 'this worker'}" because they have ${visits.length} assigned or historical service ${visits.length === 1 ? 'visit' : 'visits'}. Use Deactivate instead to revoke portal access while preserving service history.`
+                  : `Worker account "${worker.full_name || 'this worker'}" is linked to Supabase Authentication and cannot be deleted from the frontend portal. Use Deactivate instead to block portal access safely.`
+              }
+              onClick={() => setRestrictedDeleteOpen(true)}
+            />
+          </div>
         </div>
       </div>
 
@@ -350,6 +366,18 @@ export function WorkerDetailPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={restrictedDeleteOpen}
+        recordName={worker.full_name || 'Worker'}
+        restrictedReason={
+          visits.length > 0
+            ? `Cannot delete worker "${worker.full_name || 'this worker'}" because they have ${visits.length} assigned or historical service ${visits.length === 1 ? 'visit' : 'visits'}. Use Deactivate instead to revoke portal access while preserving service history.`
+            : `Worker account "${worker.full_name || 'this worker'}" is linked to Supabase Authentication and cannot be deleted from the frontend portal. Use Deactivate instead to block portal access safely.`
+        }
+        onCancel={() => setRestrictedDeleteOpen(false)}
+        onConfirm={() => setRestrictedDeleteOpen(false)}
+      />
     </div>
   )
 }

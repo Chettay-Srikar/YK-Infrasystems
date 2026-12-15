@@ -13,6 +13,13 @@ import type {
 } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  deleteRepairInvoiceSafely,
+  getRepairInvoiceDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const PAGE_SIZE = 25
 
@@ -33,6 +40,7 @@ function toISTDate(ts: string): string {
 }
 
 export function RepairInvoicesPage() {
+  const { showToast } = useToast()
   const [invoices, setInvoices] = useState<RepairInvoice[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
@@ -49,6 +57,10 @@ export function RepairInvoicesPage() {
   const [dateTo, setDateTo] = useState('')
   const [sortBy, setSortBy] = useState<SortKey>('date_desc')
   const [currentPage, setCurrentPage] = useState(1)
+
+  const [deleteTarget, setDeleteTarget] = useState<RepairInvoice | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -222,6 +234,32 @@ export function RepairInvoicesPage() {
     () => filteredInvoices.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
     [filteredInvoices, safePage]
   )
+
+  function resolveInvoiceRestriction(inv: RepairInvoice): string | null {
+    const payCount = paymentsByInvoice.get(inv.id)?.length ?? 0
+    return getRepairInvoiceDeleteRestriction(inv, payCount)
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteRepairInvoiceSafely(deleteTarget)
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    showToast(result.message, 'success')
+    void fetchData()
+  }
 
   return (
     <div className="space-y-4">
@@ -482,6 +520,14 @@ export function RepairInvoicesPage() {
                       >
                         PDF
                       </Link>
+                      <DeleteActionButton
+                        recordLabel={inv.invoice_no || 'Draft Repair Invoice'}
+                        restrictedReason={resolveInvoiceRestriction(inv)}
+                        onClick={() => {
+                          setDeleteError(null)
+                          setDeleteTarget(inv)
+                        }}
+                      />
                     </td>
                   </tr>
                 )
@@ -500,6 +546,24 @@ export function RepairInvoicesPage() {
           itemLabel="repair invoices"
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={deleteTarget ? deleteTarget.invoice_no || 'Draft Repair Invoice' : 'Repair Invoice'}
+        recordDetails={
+          deleteTarget
+            ? `Customer: ${customerMap.get(deleteTarget.customer_id)?.name ?? '—'} · Total: ₹ ${formatINR(deleteTarget.total)}`
+            : null
+        }
+        restrictedReason={deleteTarget ? resolveInvoiceRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

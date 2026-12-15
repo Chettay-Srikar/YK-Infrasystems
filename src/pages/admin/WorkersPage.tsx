@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { Profile } from '../../types/database'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
 
 const PAGE_SIZE = 25
 
@@ -27,6 +29,16 @@ export function WorkersPage() {
 
   const [confirmDeactivate, setConfirmDeactivate] = useState<Profile | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [restrictedDeleteWorker, setRestrictedDeleteWorker] = useState<Profile | null>(null)
+
+  function getWorkerDeleteRestriction(worker: Profile): string {
+    const counts = visitCounts.get(worker.id) ?? { total: 0, overdue: 0 }
+    const name = worker.full_name || 'this worker'
+    if (counts.total > 0) {
+      return `Cannot delete worker "${name}" because they have ${counts.total} assigned or historical service ${counts.total === 1 ? 'visit' : 'visits'}. Use Deactivate instead to revoke portal access while preserving service history.`
+    }
+    return `Worker account "${name}" is linked to Supabase Authentication and cannot be deleted from the frontend portal. Use Deactivate instead to block portal access safely.`
+  }
 
   const fetchWorkers = useCallback(async () => {
     setLoading(true)
@@ -283,6 +295,11 @@ export function WorkersPage() {
                           {isBusy ? 'Updating...' : 'Activate'}
                         </button>
                       )}
+                      <DeleteActionButton
+                        recordLabel={worker.full_name || 'Worker'}
+                        restrictedReason={getWorkerDeleteRestriction(worker)}
+                        onClick={() => setRestrictedDeleteWorker(worker)}
+                      />
                     </td>
                   </tr>
                 )
@@ -336,6 +353,16 @@ export function WorkersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(restrictedDeleteWorker)}
+        recordName={restrictedDeleteWorker?.full_name || 'Worker'}
+        restrictedReason={
+          restrictedDeleteWorker ? getWorkerDeleteRestriction(restrictedDeleteWorker) : null
+        }
+        onCancel={() => setRestrictedDeleteWorker(null)}
+        onConfirm={() => setRestrictedDeleteWorker(null)}
+      />
     </div>
   )
 }

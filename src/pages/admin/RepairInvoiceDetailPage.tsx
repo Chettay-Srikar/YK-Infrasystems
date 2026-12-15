@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { formatTimestampIST, getTodayIST } from '../../lib/date'
@@ -16,12 +16,22 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  deleteInvoiceItemSafely,
+  deleteRepairInvoiceSafely,
+  getRepairInvoiceDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const PAYMENT_MODES = ['UPI', 'Bank Transfer (NEFT/RTGS/IMPS)', 'Cash', 'Cheque', 'Card', 'Other']
 
 export function RepairInvoiceDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const { user } = useAuth()
+  const { showToast } = useToast()
 
   const [invoice, setInvoice] = useState<RepairInvoice | null>(null)
   const [items, setItems] = useState<InvoiceItem[]>([])
@@ -54,6 +64,15 @@ export function RepairInvoiceDetailPage() {
   const [payNotes, setPayNotes] = useState('')
   const [payFormError, setPayFormError] = useState<string | null>(null)
   const [recordingPayment, setRecordingPayment] = useState(false)
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'invoice' }
+    | { kind: 'item'; item: InvoiceItem; restrictedReason: string | null }
+    | { kind: 'payment'; payment: Payment; restrictedReason: string }
+    | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchInvoiceDetails = useCallback(async () => {
     if (!id) {
@@ -265,6 +284,47 @@ export function RepairInvoiceDetailPage() {
     void fetchInvoiceDetails()
   }
 
+  async function handleConfirmDelete() {
+    if (!invoice || !pendingDelete || deleting || pendingDelete.kind === 'payment') return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const hasNonItemCharges =
+      Number(invoice.labour_charges) > 0 || Number(invoice.additional_charges) > 0
+
+    const result =
+      pendingDelete.kind === 'invoice'
+        ? await deleteRepairInvoiceSafely(invoice)
+        : await deleteInvoiceItemSafely(
+            pendingDelete.item.id,
+            pendingDelete.item.name,
+            invoice.status,
+            items.length,
+            hasNonItemCharges
+          )
+
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const wasInvoice = pendingDelete.kind === 'invoice'
+    setPendingDelete(null)
+    showToast(result.message, 'success')
+
+    if (wasInvoice) {
+      navigate('/admin/repair-invoices')
+    } else {
+      setActionSuccess(result.message)
+      void fetchInvoiceDetails()
+    }
+  }
+
   if (loading) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -298,6 +358,9 @@ export function RepairInvoiceDetailPage() {
   const { amountPaid, balanceDue, paymentStatus } = derivePaymentSummary(invoice.total, payments)
   const halfTaxRate = Number(invoice.tax_rate) / 2
   const approver = invoice.approved_by ? profilesMap.get(invoice.approved_by) : null
+  const invoiceDeleteRestriction = getRepairInvoiceDeleteRestriction(invoice, payments.length)
+  const hasNonItemCharges =
+    Number(invoice.labour_charges) > 0 || Number(invoice.additional_charges) > 0
 
   return (
     <div className="space-y-6">
@@ -376,6 +439,17 @@ export function RepairInvoiceDetailPage() {
                 Record Payment
               </button>
             )}
+
+            <DeleteActionButton
+              variant="button"
+              label="Delete"
+              recordLabel={invoice.invoice_no || 'Draft Repair Invoice'}
+              restrictedReason={invoiceDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({ kind: 'invoice' })
+              }}
+            />
           </div>
         </div>
       </div>
@@ -590,35 +664,58 @@ export function RepairInvoiceDetailPage() {
                 <th className="px-4 py-3">Unit</th>
                 <th className="px-4 py-3 text-right">Unit Price</th>
                 <th className="px-4 py-3 text-right">Line Total</th>
+                {!isApproved && <th className="px-4 py-3 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-5 text-center text-slate-500">
+                  <td colSpan={isApproved ? 6 : 7} className="px-4 py-5 text-center text-slate-500">
                     No spare parts or material items listed.
                   </td>
                 </tr>
               ) : (
-                items.map((item, idx) => (
-                  <tr key={item.id}>
-                    <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-slate-900">{item.name}</p>
-                      {item.description && (
-                        <p className="text-xs text-slate-600">{item.description}</p>
+                items.map((item, idx) => {
+                  const itemRestriction =
+                    items.length <= 1 && !hasNonItemCharges
+                      ? 'Cannot delete the only line item when labour and additional charges are ₹0. Add charges or delete the draft invoice instead.'
+                      : null
+                  return (
+                    <tr key={item.id}>
+                      <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-slate-900">{item.name}</p>
+                        {item.description && (
+                          <p className="text-xs text-slate-600">{item.description}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-slate-800">{item.quantity}</td>
+                      <td className="px-4 py-3 text-slate-700">{item.unit}</td>
+                      <td className="px-4 py-3 text-right text-slate-800 whitespace-nowrap">
+                        {formatINR(item.unit_price)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
+                        {formatINR(item.line_total)}
+                      </td>
+                      {!isApproved && (
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <DeleteActionButton
+                            recordLabel={item.name}
+                            restrictedReason={itemRestriction}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                kind: 'item',
+                                item,
+                                restrictedReason: itemRestriction,
+                              })
+                            }}
+                          />
+                        </td>
                       )}
-                    </td>
-                    <td className="px-4 py-3 text-right text-slate-800">{item.quantity}</td>
-                    <td className="px-4 py-3 text-slate-700">{item.unit}</td>
-                    <td className="px-4 py-3 text-right text-slate-800 whitespace-nowrap">
-                      {formatINR(item.unit_price)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
-                      {formatINR(item.line_total)}
-                    </td>
-                  </tr>
-                ))
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -730,11 +827,14 @@ export function RepairInvoiceDetailPage() {
                   <th className="px-4 py-3">Notes</th>
                   <th className="px-4 py-3">Recorded By</th>
                   <th className="px-4 py-3 text-right">Amount (INR)</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {payments.map((p) => {
                   const recorder = p.recorded_by ? profilesMap.get(p.recorded_by) : null
+                  const payRestriction =
+                    'Recorded payment entries are protected financial ledger records and cannot be deleted to preserve invoice settlement history.'
                   return (
                     <tr key={p.id}>
                       <td className="px-4 py-3 text-slate-900 whitespace-nowrap">{p.paid_on}</td>
@@ -746,6 +846,20 @@ export function RepairInvoiceDetailPage() {
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-emerald-700 whitespace-nowrap">
                         ₹ {formatINR(p.amount)}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <DeleteActionButton
+                          recordLabel={`Payment ₹${formatINR(p.amount)}`}
+                          restrictedReason={payRestriction}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete({
+                              kind: 'payment',
+                              payment: p,
+                              restrictedReason: payRestriction,
+                            })
+                          }}
+                        />
                       </td>
                     </tr>
                   )
@@ -961,6 +1075,40 @@ export function RepairInvoiceDetailPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        recordName={
+          pendingDelete?.kind === 'item'
+            ? pendingDelete.item.name
+            : pendingDelete?.kind === 'payment'
+              ? `Payment (₹ ${formatINR(pendingDelete.payment.amount)})`
+              : invoice.invoice_no || 'Draft Repair Invoice'
+        }
+        recordDetails={
+          pendingDelete?.kind === 'item'
+            ? `Qty: ${pendingDelete.item.quantity} ${pendingDelete.item.unit} · Line Total: ₹ ${formatINR(pendingDelete.item.line_total)}`
+            : pendingDelete?.kind === 'payment'
+              ? `Paid on: ${pendingDelete.payment.paid_on} · Reference: ${pendingDelete.payment.reference || '—'}`
+              : customer
+                ? `Customer: ${customer.name} · Grand Total: ₹ ${formatINR(invoice.total)}`
+                : null
+        }
+        restrictedReason={
+          pendingDelete?.kind === 'item'
+            ? pendingDelete.restrictedReason
+            : pendingDelete?.kind === 'payment'
+              ? pendingDelete.restrictedReason
+              : invoiceDeleteRestriction
+        }
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

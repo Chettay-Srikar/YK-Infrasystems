@@ -4,6 +4,10 @@ import { supabase } from '../../lib/supabase'
 import type { Customer, Generator, Quotation, QuotationStatus } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { deleteQuotationSafely, getQuotationDeleteRestriction } from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const PAGE_SIZE = 25
 
@@ -12,6 +16,7 @@ const QUOTATION_STATUSES: QuotationStatus[] = ['draft', 'sent', 'approved', 'rej
 type SortKey = 'date_desc' | 'date_asc' | 'no_asc' | 'no_desc' | 'total_desc'
 
 export function QuotationsPage() {
+  const { showToast } = useToast()
   const [quotations, setQuotations] = useState<Quotation[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
@@ -28,6 +33,10 @@ export function QuotationsPage() {
   const [approving, setApproving] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
+  const [deleteTarget, setDeleteTarget] = useState<Quotation | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -78,6 +87,23 @@ export function QuotationsPage() {
     for (const g of generators) map.set(g.id, g)
     return map
   }, [generators])
+
+  const parentQuotationIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const q of quotations) {
+      if (q.parent_quotation_id) set.add(q.parent_quotation_id)
+    }
+    return set
+  }, [quotations])
+
+  function resolveQuotationRestriction(q: Quotation): string | null {
+    const base = getQuotationDeleteRestriction(q)
+    if (base) return base
+    if (parentQuotationIds.has(q.id)) {
+      return 'Cannot delete this quotation because newer quotation versions depend on it.'
+    }
+    return null
+  }
 
   const filteredQuotations = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -158,6 +184,28 @@ export function QuotationsPage() {
       `Quotation ${confirmApprove.quotation_no} (v${confirmApprove.version}) has been approved and locked.`
     )
     setConfirmApprove(null)
+    void fetchData()
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteQuotationSafely(deleteTarget)
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    setActionSuccess(result.message)
+    showToast(result.message, 'success')
     void fetchData()
   }
 
@@ -398,6 +446,14 @@ export function QuotationsPage() {
                           Approve
                         </button>
                       )}
+                      <DeleteActionButton
+                        recordLabel={`${q.quotation_no} (v${q.version})`}
+                        restrictedReason={resolveQuotationRestriction(q)}
+                        onClick={() => {
+                          setDeleteError(null)
+                          setDeleteTarget(q)
+                        }}
+                      />
                     </td>
                   </tr>
                 )
@@ -462,6 +518,28 @@ export function QuotationsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={
+          deleteTarget
+            ? `${deleteTarget.quotation_no} (v${deleteTarget.version})`
+            : 'Quotation'
+        }
+        recordDetails={
+          deleteTarget
+            ? `Customer: ${customerMap.get(deleteTarget.customer_id)?.name ?? '—'} · Total: ₹ ${Number(deleteTarget.total).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : null
+        }
+        restrictedReason={deleteTarget ? resolveQuotationRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

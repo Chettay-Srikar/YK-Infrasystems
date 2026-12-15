@@ -19,6 +19,8 @@ import type {
   RepairInvoice,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
 import {
   FinancialAnalytics,
   type MethodDistributionItem,
@@ -67,6 +69,10 @@ export function PaymentsPage() {
   const [outCustomer, setOutCustomer] = useState('')
   const [outDateFrom, setOutDateFrom] = useState('')
   const [outDateTo, setOutDateTo] = useState('')
+
+  const [restrictedPaymentTarget, setRestrictedPaymentTarget] = useState<Payment | null>(null)
+  const paymentRestrictionReason =
+    'Recorded payment entries are protected financial ledger records and cannot be deleted to preserve collection analytics, audit integrity, and settled invoice balances.'
 
   const todayIST = getTodayIST()
   const currentMonthIST = getCurrentMonthIST()
@@ -850,6 +856,11 @@ export function PaymentsPage() {
                                 Customer
                               </Link>
                             )}
+                            <DeleteActionButton
+                              recordLabel={`Payment ₹${formatINR(p.amount)}`}
+                              restrictedReason={paymentRestrictionReason}
+                              onClick={() => setRestrictedPaymentTarget(p)}
+                            />
                           </td>
                         </tr>
                       )
@@ -1102,6 +1113,23 @@ export function PaymentsPage() {
           )}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(restrictedPaymentTarget)}
+        recordName={
+          restrictedPaymentTarget
+            ? `Payment (₹ ${formatINR(restrictedPaymentTarget.amount)})`
+            : 'Payment'
+        }
+        recordDetails={
+          restrictedPaymentTarget
+            ? `Paid on: ${restrictedPaymentTarget.paid_on} · Reference: ${restrictedPaymentTarget.reference || '—'}`
+            : null
+        }
+        restrictedReason={paymentRestrictionReason}
+        onCancel={() => setRestrictedPaymentTarget(null)}
+        onConfirm={() => setRestrictedPaymentTarget(null)}
+      />
     </div>
   )
 }

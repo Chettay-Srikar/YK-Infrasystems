@@ -15,6 +15,7 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { TrashIcon } from '../../components/DeleteActionButton'
 
 interface ItemDraft {
   key: string
@@ -902,13 +903,17 @@ export function RepairInvoiceFormPage() {
 
         {/* Spare Parts / Materials Line Items */}
         <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-slate-900">
                 Spare Parts & Material Items
               </h3>
               <p className="text-xs text-slate-500">
-                Select from the materials catalog or enter custom repair items
+                Select from the materials catalog or enter custom repair items (
+                <Link to="/admin/materials" className="underline hover:text-slate-800">
+                  Manage Catalog
+                </Link>
+                )
               </p>
             </div>
             <button
@@ -939,9 +944,10 @@ export function RepairInvoiceFormPage() {
                       type="button"
                       disabled={submitting}
                       onClick={() => handleRemoveItem(item.key)}
-                      className="text-xs font-medium text-red-700 hover:text-red-900 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-800 cursor-pointer"
                     >
-                      Remove
+                      <TrashIcon className="h-3.5 w-3.5" />
+                      <span>Delete Item</span>
                     </button>
                   </div>
 

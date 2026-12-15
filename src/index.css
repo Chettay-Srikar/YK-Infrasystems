@@ -2,7 +2,7 @@
 
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 10mm;
 }
 
 @media print {
@@ -27,11 +27,13 @@
     width: 100% !important;
   }
 
-  .print-table thead {
+  .print-table thead,
+  .print-repeat-header {
     display: table-header-group;
   }
 
   .print-table tr,
+  .yk-quotation-table tr,
   .print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;

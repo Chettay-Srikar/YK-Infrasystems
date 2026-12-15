@@ -7,6 +7,7 @@ const PROTECTED_ADMIN_ROUTES = [
   '/admin/contracts',
   '/admin/quotations',
   '/admin/repair-invoices',
+  '/admin/materials',
   '/admin/payments',
   '/admin/reports',
   '/admin/settings',

@@ -4,11 +4,19 @@ import { supabase } from '../../lib/supabase'
 import type { Customer } from '../../types/database'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { deleteCustomerSafely } from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const PAGE_SIZE = 25
 
 export function CustomersPage() {
+  const { showToast } = useToast()
   const [customers, setCustomers] = useState<Customer[]>([])
+  const [linkedCountsByCustomer, setLinkedCountsByCustomer] = useState<Map<string, string[]>>(
+    new Map()
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -16,22 +24,64 @@ export function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
 
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
   const fetchCustomers = useCallback(async () => {
     setLoading(true)
     setError(null)
 
-    const { data, error: fetchError } = await supabase
-      .from('customers')
-      .select(
-        'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
-      )
-      .order('name', { ascending: true })
+    const [custRes, genRes, contractRes, quoteRes, invRes, payRes] = await Promise.all([
+      supabase
+        .from('customers')
+        .select(
+          'id, customer_code, name, contact_person, phone, email, address, state, pincode, gst_no, site_location'
+        )
+        .order('name', { ascending: true }),
+      supabase.from('generators').select('customer_id'),
+      supabase.from('v_contracts').select('customer_id'),
+      supabase.from('quotations').select('customer_id'),
+      supabase.from('repair_invoices').select('customer_id'),
+      supabase.from('payments').select('customer_id'),
+    ])
 
-    if (fetchError) {
-      setError(fetchError.message)
+    if (custRes.error) {
+      setError(custRes.error.message)
       setCustomers([])
     } else {
-      setCustomers((data ?? []) as Customer[])
+      setCustomers((custRes.data ?? []) as Customer[])
+
+      const countBy = (rows: unknown[] | null | undefined) => {
+        const m = new Map<string, number>()
+        for (const r of (rows ?? []) as { customer_id?: string | null }[]) {
+          if (r.customer_id) m.set(r.customer_id, (m.get(r.customer_id) ?? 0) + 1)
+        }
+        return m
+      }
+
+      const gens = countBy(genRes.data)
+      const contracts = countBy(contractRes.data)
+      const quotes = countBy(quoteRes.data)
+      const invs = countBy(invRes.data)
+      const pays = countBy(payRes.data)
+
+      const summaryMap = new Map<string, string[]>()
+      for (const c of (custRes.data ?? []) as Customer[]) {
+        const parts: string[] = []
+        const g = gens.get(c.id) ?? 0
+        const ct = contracts.get(c.id) ?? 0
+        const qt = quotes.get(c.id) ?? 0
+        const iv = invs.get(c.id) ?? 0
+        const py = pays.get(c.id) ?? 0
+        if (g > 0) parts.push(`${g} ${g === 1 ? 'generator' : 'generators'}`)
+        if (ct > 0) parts.push(`${ct} AMC ${ct === 1 ? 'contract' : 'contracts'}`)
+        if (qt > 0) parts.push(`${qt} ${qt === 1 ? 'quotation' : 'quotations'}`)
+        if (iv > 0) parts.push(`${iv} repair ${iv === 1 ? 'invoice' : 'invoices'}`)
+        if (py > 0) parts.push(`${py} ${py === 1 ? 'payment' : 'payments'}`)
+        if (parts.length > 0) summaryMap.set(c.id, parts)
+      }
+      setLinkedCountsByCustomer(summaryMap)
     }
 
     setLoading(false)
@@ -76,8 +126,37 @@ export function CustomersPage() {
   }
 
   function handleSaved() {
+    const wasEdit = Boolean(editingCustomer)
     setModalOpen(false)
     setEditingCustomer(null)
+    showToast(wasEdit ? 'Customer updated successfully.' : 'Customer created successfully.', 'success')
+    void fetchCustomers()
+  }
+
+  function getCustomerRestriction(customer: Customer): string | null {
+    const parts = linkedCountsByCustomer.get(customer.id)
+    if (!parts || parts.length === 0) return null
+    return `Cannot delete customer "${customer.name}" because dependent records exist (${parts.join(', ')}). Remove dependent records first to preserve historical and financial data.`
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteCustomerSafely(deleteTarget.id, deleteTarget.name)
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    showToast(result.message, 'success')
     void fetchCustomers()
   }
 
@@ -190,6 +269,14 @@ export function CustomersPage() {
                     >
                       Edit
                     </button>
+                    <DeleteActionButton
+                      recordLabel={customer.name}
+                      restrictedReason={getCustomerRestriction(customer)}
+                      onClick={() => {
+                        setDeleteError(null)
+                        setDeleteTarget(customer)
+                      }}
+                    />
                   </td>
                 </tr>
               ))}
@@ -218,6 +305,29 @@ export function CustomersPage() {
           onSaved={handleSaved}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={deleteTarget ? deleteTarget.name : 'Customer'}
+        recordDetails={
+          deleteTarget
+            ? [
+                deleteTarget.customer_code ? `Code: ${deleteTarget.customer_code}` : null,
+                deleteTarget.site_location ? `Site: ${deleteTarget.site_location}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || null
+            : null
+        }
+        restrictedReason={deleteTarget ? getCustomerRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

@@ -3,32 +3,47 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { GeneratorWithCustomer } from '../../types/database'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { deleteGeneratorSafely } from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const PAGE_SIZE = 25
 
 export function GeneratorsPage() {
+  const { showToast } = useToast()
   const [generators, setGenerators] = useState<GeneratorWithCustomer[]>([])
+  const [linkedByGenerator, setLinkedByGenerator] = useState<Map<string, string[]>>(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
 
+  const [deleteTarget, setDeleteTarget] = useState<GeneratorWithCustomer | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
   const fetchGenerators = useCallback(async () => {
     setLoading(true)
     setError(null)
 
-    const { data, error: fetchError } = await supabase
-      .from('generators')
-      .select(
-        'id, customer_id, manufacturer, model, kva, serial_number, installation_date, customers(id, name, customer_code)'
-      )
-      .order('installation_date', { ascending: false })
+    const [genRes, contractRes, quoteRes, invRes] = await Promise.all([
+      supabase
+        .from('generators')
+        .select(
+          'id, customer_id, manufacturer, model, kva, serial_number, installation_date, customers(id, name, customer_code)'
+        )
+        .order('installation_date', { ascending: false }),
+      supabase.from('v_contracts').select('generator_id'),
+      supabase.from('quotations').select('generator_id'),
+      supabase.from('repair_invoices').select('generator_id').not('generator_id', 'is', null),
+    ])
 
-    if (fetchError) {
-      setError(fetchError.message)
+    if (genRes.error) {
+      setError(genRes.error.message)
       setGenerators([])
     } else {
-      const normalized = (data ?? []).map((row) => {
+      const normalized = (genRes.data ?? []).map((row) => {
         const rawCustomer = (row as Record<string, unknown>).customers
         const customerObj = Array.isArray(rawCustomer) ? rawCustomer[0] ?? null : rawCustomer ?? null
         return {
@@ -37,6 +52,31 @@ export function GeneratorsPage() {
         }
       })
       setGenerators(normalized)
+
+      const countBy = (rows: unknown[] | null | undefined) => {
+        const m = new Map<string, number>()
+        for (const r of (rows ?? []) as { generator_id?: string | null }[]) {
+          if (r.generator_id) m.set(r.generator_id, (m.get(r.generator_id) ?? 0) + 1)
+        }
+        return m
+      }
+
+      const ctMap = countBy(contractRes.data)
+      const qtMap = countBy(quoteRes.data)
+      const ivMap = countBy(invRes.data)
+
+      const depMap = new Map<string, string[]>()
+      for (const g of normalized) {
+        const parts: string[] = []
+        const ct = ctMap.get(g.id) ?? 0
+        const qt = qtMap.get(g.id) ?? 0
+        const iv = ivMap.get(g.id) ?? 0
+        if (ct > 0) parts.push(`${ct} AMC ${ct === 1 ? 'contract' : 'contracts'}`)
+        if (qt > 0) parts.push(`${qt} ${qt === 1 ? 'quotation' : 'quotations'}`)
+        if (iv > 0) parts.push(`${iv} repair ${iv === 1 ? 'invoice' : 'invoices'}`)
+        if (parts.length > 0) depMap.set(g.id, parts)
+      }
+      setLinkedByGenerator(depMap)
     }
 
     setLoading(false)
@@ -69,6 +109,46 @@ export function GeneratorsPage() {
     () => filteredGenerators.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
     [filteredGenerators, safePage]
   )
+
+  function formatGenLabel(gen: GeneratorWithCustomer): string {
+    return (
+      [
+        gen.manufacturer,
+        gen.model,
+        gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+        gen.serial_number ? `(${gen.serial_number})` : null,
+      ]
+        .filter(Boolean)
+        .join(' ') || 'Generator'
+    )
+  }
+
+  function getGeneratorRestriction(gen: GeneratorWithCustomer): string | null {
+    const parts = linkedByGenerator.get(gen.id)
+    if (!parts || parts.length === 0) return null
+    return `Cannot delete generator "${formatGenLabel(gen)}" because it is linked to ${parts.join(', ')}.`
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteGeneratorSafely(deleteTarget.id, formatGenLabel(deleteTarget))
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    showToast(result.message, 'success')
+    void fetchGenerators()
+  }
 
   return (
     <div className="space-y-4">
@@ -126,6 +206,7 @@ export function GeneratorsPage() {
                 <th className="px-4 py-3">kVA</th>
                 <th className="px-4 py-3">Serial Number</th>
                 <th className="px-4 py-3">Installation Date</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -150,6 +231,24 @@ export function GeneratorsPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-700">{gen.serial_number || '—'}</td>
                   <td className="px-4 py-3 text-slate-700">{gen.installation_date || '—'}</td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
+                    {gen.customers && (
+                      <Link
+                        to={`/admin/customers/${gen.customers.id}`}
+                        className="text-slate-700 hover:text-slate-900 font-medium"
+                      >
+                        View
+                      </Link>
+                    )}
+                    <DeleteActionButton
+                      recordLabel={formatGenLabel(gen)}
+                      restrictedReason={getGeneratorRestriction(gen)}
+                      onClick={() => {
+                        setDeleteError(null)
+                        setDeleteTarget(gen)
+                      }}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -166,6 +265,22 @@ export function GeneratorsPage() {
           itemLabel="generators"
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={deleteTarget ? formatGenLabel(deleteTarget) : 'Generator'}
+        recordDetails={
+          deleteTarget?.customers ? `Customer: ${deleteTarget.customers.name}` : null
+        }
+        restrictedReason={deleteTarget ? getGeneratorRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 132" width="220" height="132" role="img" aria-label="YK Infra Systems Logo">
+  <defs>
+    <clipPath id="yk-oval-clip">
+      <ellipse cx="110" cy="66" rx="102" ry="58" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#yk-oval-clip)">
+    <!-- Left half: original teal-green -->
+    <polygon points="0,0 138,0 108,66 76,132 0,132" fill="#357964" />
+    <!-- Right half: original crimson red -->
+    <polygon points="138,0 220,0 220,132 76,132 108,66" fill="#d92222" />
+    <!-- Crisp white lightning bolt cutting diagonally through the center of the oval -->
+    <polygon points="134,0 56,74 103,74 74,132 164,56 115,56" fill="#ffffff" />
+  </g>
+</svg>

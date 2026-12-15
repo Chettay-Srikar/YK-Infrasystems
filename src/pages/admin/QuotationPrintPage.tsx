@@ -97,8 +97,8 @@ export function QuotationPrintPage() {
   useEffect(() => {
     if (!quotation) return
     const previousTitle = document.title
-    const safeNo = quotation.quotation_no.replace(/[/\\]/g, '-')
-    document.title = `Quotation-${safeNo}-v${quotation.version}`
+    const safeNo = (quotation.quotation_no || quotation.id).replace(/[/\\]/g, '-')
+    document.title = `Quotation-${safeNo}-v${quotation.version ?? 1}`
     return () => {
       document.title = previousTitle
     }

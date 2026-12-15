@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type {
   AmcContractView,
@@ -12,12 +12,25 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
 import { formatIndianDate, formatTimestampIST } from '../../lib/date'
 import { formatINR } from '../../lib/currency'
 import { createWorkerVisitNotification } from '../../lib/notifications'
+import {
+  deleteRepairInvoiceSafely,
+  deleteVisitReportSafely,
+  deleteVisitSafely,
+  getRepairInvoiceDeleteRestriction,
+  getVisitDeleteRestriction,
+  getVisitReportDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const { showToast } = useToast()
 
   const [visit, setVisit] = useState<VisitView | null>(null)
   const [contract, setContract] = useState<AmcContractView | null>(null)
@@ -38,6 +51,15 @@ export function VisitDetailPage() {
   const [assigning, setAssigning] = useState(false)
   const [assignError, setAssignError] = useState<string | null>(null)
   const [assignSuccess, setAssignSuccess] = useState<string | null>(null)
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'visit' }
+    | { kind: 'report' }
+    | { kind: 'invoice'; invoice: RepairInvoice; restrictedReason: string | null }
+    | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchVisitDetails = useCallback(async () => {
     if (!id) {
@@ -251,6 +273,45 @@ export function VisitDetailPage() {
     void fetchVisitDetails()
   }
 
+  async function handleConfirmDelete() {
+    if (!visit || !pendingDelete || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    let result
+    if (pendingDelete.kind === 'visit') {
+      result = await deleteVisitSafely(visit, contract?.contract_no)
+    } else if (pendingDelete.kind === 'report' && report) {
+      result = await deleteVisitReportSafely(report.id, visit.status, linkedInvoices.length)
+    } else if (pendingDelete.kind === 'invoice') {
+      result = await deleteRepairInvoiceSafely(pendingDelete.invoice)
+    } else {
+      setDeleting(false)
+      return
+    }
+
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const wasVisit = pendingDelete.kind === 'visit'
+    setPendingDelete(null)
+    showToast(result.message, 'success')
+
+    if (wasVisit) {
+      navigate('/admin/visits')
+    } else {
+      setAssignSuccess(result.message)
+      void fetchVisitDetails()
+    }
+  }
+
   if (loading) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -287,6 +348,17 @@ export function VisitDetailPage() {
       : []
 
   const assignmentUnchanged = (selectedWorkerId || null) === visit.worker_id
+  const visitTitle = contract
+    ? `${contract.contract_no} — Visit #${visit.visit_no}`
+    : `Visit #${visit.visit_no}`
+  const visitDeleteRestriction = getVisitDeleteRestriction(visit, {
+    hasReport: Boolean(report),
+    linkedInvoicesCount: linkedInvoices.length,
+  })
+  const reportDeleteRestriction = getVisitReportDeleteRestriction(
+    visit.status,
+    linkedInvoices.length
+  )
 
   return (
     <div className="space-y-6">
@@ -294,11 +366,23 @@ export function VisitDetailPage() {
         <Link to="/admin/visits" className="text-sm text-slate-600 hover:text-slate-900">
           ← Back to Visits
         </Link>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h2 className="text-xl font-semibold text-slate-900">
-            {contract ? `${contract.contract_no} — Visit #${visit.visit_no}` : `Visit #${visit.visit_no}`}
-          </h2>
-          <StatusBadge status={visit.effective_status} />
+        <div className="mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-semibold text-slate-900">{visitTitle}</h2>
+            <StatusBadge status={visit.effective_status} />
+          </div>
+          <div className="self-start sm:self-auto">
+            <DeleteActionButton
+              variant="button"
+              label="Delete Visit"
+              recordLabel={visitTitle}
+              restrictedReason={visitDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({ kind: 'visit' })
+              }}
+            />
+          </div>
         </div>
       </div>
 
@@ -629,9 +713,23 @@ export function VisitDetailPage() {
         </section>
       </div>
 
-      {/* Existing Visit Report (Read-Only) */}
+      {/* Existing Visit Report */}
       <section className="rounded-lg border border-slate-200 bg-white p-6">
-        <h3 className="text-base font-semibold text-slate-900 mb-4">Visit Report</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h3 className="text-base font-semibold text-slate-900">Visit Report</h3>
+          {report && (
+            <DeleteActionButton
+              variant="button"
+              label="Delete Report"
+              recordLabel={`Visit Report for ${visitTitle}`}
+              restrictedReason={reportDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({ kind: 'report' })
+              }}
+            />
+          )}
+        </div>
         {!report ? (
           <p className="text-sm text-slate-500">No visit report has been submitted for this visit yet.</p>
         ) : (
@@ -721,19 +819,45 @@ export function VisitDetailPage() {
                     <td className="px-4 py-3">
                       <StatusBadge status={inv.status} />
                     </td>
-                    <td className="px-4 py-3 text-right space-x-3">
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
                       <Link
                         to={`/admin/repair-invoices/${inv.id}`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         View
                       </Link>
+                      {inv.status !== 'approved' && (
+                        <Link
+                          to={`/admin/repair-invoices/${inv.id}/edit`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          Edit
+                        </Link>
+                      )}
                       <Link
                         to={`/admin/repair-invoices/${inv.id}/pdf`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         PDF
                       </Link>
+                      {(() => {
+                        const invRestriction = getRepairInvoiceDeleteRestriction(inv)
+                        const invLabel = inv.invoice_no || 'Draft Repair Invoice'
+                        return (
+                          <DeleteActionButton
+                            recordLabel={invLabel}
+                            restrictedReason={invRestriction}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                kind: 'invoice',
+                                invoice: inv,
+                                restrictedReason: invRestriction,
+                              })
+                            }}
+                          />
+                        )
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -742,6 +866,38 @@ export function VisitDetailPage() {
           </div>
         )}
       </section>
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        recordName={
+          pendingDelete?.kind === 'report'
+            ? `Visit Report (${visitTitle})`
+            : pendingDelete?.kind === 'invoice'
+              ? pendingDelete.invoice.invoice_no || 'Draft Repair Invoice'
+              : visitTitle
+        }
+        recordDetails={
+          pendingDelete?.kind === 'report' && report
+            ? `Submitted: ${formatTimestampIST(report.submitted_at)}`
+            : pendingDelete?.kind === 'invoice'
+              ? `Total: ₹ ${formatINR(pendingDelete.invoice.total)}`
+              : `Scheduled Date: ${formatIndianDate(visit.scheduled_date)}`
+        }
+        restrictedReason={
+          pendingDelete?.kind === 'report'
+            ? reportDeleteRestriction
+            : pendingDelete?.kind === 'invoice'
+              ? pendingDelete.restrictedReason
+              : visitDeleteRestriction
+        }
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

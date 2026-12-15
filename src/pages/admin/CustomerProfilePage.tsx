@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type {
   AmcContractView,
@@ -16,6 +16,19 @@ import { formatIndianDate } from '../../lib/date'
 import { CustomerFormModal } from '../../components/CustomerFormModal'
 import { ContractFormModal } from '../../components/ContractFormModal'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  deleteContractSafely,
+  deleteCustomerSafely,
+  deleteGeneratorSafely,
+  deleteQuotationSafely,
+  deleteRepairInvoiceSafely,
+  getContractDeleteRestriction,
+  getQuotationDeleteRestriction,
+  getRepairInvoiceDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 type ContractHistoryCategory =
   | 'all'
@@ -40,6 +53,8 @@ function toNull(value: string): string | null {
 
 export function CustomerProfilePage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const { showToast } = useToast()
 
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generators, setGenerators] = useState<Generator[]>([])
@@ -58,6 +73,17 @@ export function CustomerProfilePage() {
   const [genForm, setGenForm] = useState<GeneratorFormInput>(emptyGeneratorForm)
   const [genSubmitting, setGenSubmitting] = useState(false)
   const [genError, setGenError] = useState<string | null>(null)
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'customer'; recordName: string; restrictedReason: string | null }
+    | { kind: 'generator'; gen: Generator; recordName: string; restrictedReason: string | null }
+    | { kind: 'contract'; contract: AmcContractView; recordName: string; restrictedReason: string | null }
+    | { kind: 'quotation'; quotation: Quotation; recordName: string; restrictedReason: string | null }
+    | { kind: 'invoice'; invoice: RepairInvoice; recordName: string; restrictedReason: string | null }
+    | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchProfileData = useCallback(async () => {
     if (!id) {
@@ -298,6 +324,69 @@ export function CustomerProfilePage() {
     })
   }, [contracts, contractCategory, renewedSourceIds])
 
+  const customerDeleteRestriction = useMemo(() => {
+    if (!customer) return null
+    const parts: string[] = []
+    if (generators.length > 0) parts.push(`${generators.length} ${generators.length === 1 ? 'generator' : 'generators'}`)
+    if (contracts.length > 0) parts.push(`${contracts.length} AMC ${contracts.length === 1 ? 'contract' : 'contracts'}`)
+    if (quotations.length > 0) parts.push(`${quotations.length} ${quotations.length === 1 ? 'quotation' : 'quotations'}`)
+    if (repairInvoices.length > 0) parts.push(`${repairInvoices.length} repair ${repairInvoices.length === 1 ? 'invoice' : 'invoices'}`)
+    if (payments.length > 0) parts.push(`${payments.length} ${payments.length === 1 ? 'payment' : 'payments'}`)
+    if (parts.length === 0) return null
+    return `Cannot delete customer "${customer.name}" because dependent records exist (${parts.join(', ')}). Remove dependent records first to preserve historical and financial data.`
+  }, [customer, generators.length, contracts.length, quotations.length, repairInvoices.length, payments.length])
+
+  function getGenRestriction(gen: Generator): string | null {
+    const cCount = contracts.filter((c) => c.generator_id === gen.id).length
+    const qCount = quotations.filter((q) => q.generator_id === gen.id).length
+    const iCount = repairInvoices.filter((i) => i.generator_id === gen.id).length
+    const parts: string[] = []
+    if (cCount > 0) parts.push(`${cCount} AMC ${cCount === 1 ? 'contract' : 'contracts'}`)
+    if (qCount > 0) parts.push(`${qCount} ${qCount === 1 ? 'quotation' : 'quotations'}`)
+    if (iCount > 0) parts.push(`${iCount} repair ${iCount === 1 ? 'invoice' : 'invoices'}`)
+    if (parts.length === 0) return null
+    return `Cannot delete this generator because it is linked to ${parts.join(', ')}.`
+  }
+
+  async function handleConfirmProfileDelete() {
+    if (!pendingDelete || deleting || !customer) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    let result
+    if (pendingDelete.kind === 'customer') {
+      result = await deleteCustomerSafely(customer.id, customer.name)
+    } else if (pendingDelete.kind === 'generator') {
+      result = await deleteGeneratorSafely(pendingDelete.gen.id, pendingDelete.recordName)
+    } else if (pendingDelete.kind === 'contract') {
+      result = await deleteContractSafely(pendingDelete.contract)
+    } else if (pendingDelete.kind === 'quotation') {
+      result = await deleteQuotationSafely(pendingDelete.quotation)
+    } else {
+      result = await deleteRepairInvoiceSafely(pendingDelete.invoice)
+    }
+
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const wasCustomer = pendingDelete.kind === 'customer'
+    setPendingDelete(null)
+    showToast(result.message, 'success')
+
+    if (wasCustomer) {
+      navigate('/admin/customers')
+    } else {
+      void fetchProfileData()
+    }
+  }
+
   if (loading) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -339,13 +428,29 @@ export function CustomerProfilePage() {
               <p className="text-sm text-slate-500">Code: {customer.customer_code}</p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setEditOpen(true)}
-            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer self-start sm:self-auto"
-          >
-            Edit Customer
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Edit Customer
+            </button>
+            <DeleteActionButton
+              variant="button"
+              label="Delete Customer"
+              recordLabel={customer.name}
+              restrictedReason={customerDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({
+                  kind: 'customer',
+                  recordName: customer.name,
+                  restrictedReason: customerDeleteRestriction,
+                })
+              }}
+            />
+          </div>
         </div>
       </div>
 
@@ -523,22 +628,50 @@ export function CustomerProfilePage() {
                   <th className="px-4 py-3">kVA</th>
                   <th className="px-4 py-3">Serial Number</th>
                   <th className="px-4 py-3">Installation Date</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {generators.map((gen) => (
-                  <tr key={gen.id}>
-                    <td className="px-4 py-3 text-slate-900 font-medium">
-                      {gen.manufacturer || '—'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{gen.model || '—'}</td>
-                    <td className="px-4 py-3 text-slate-700">
-                      {gen.kva !== null && gen.kva !== undefined ? gen.kva : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{gen.serial_number || '—'}</td>
-                    <td className="px-4 py-3 text-slate-700">{gen.installation_date || '—'}</td>
-                  </tr>
-                ))}
+                {generators.map((gen) => {
+                  const genName =
+                    [
+                      gen.manufacturer,
+                      gen.model,
+                      gen.kva !== null && gen.kva !== undefined ? `${gen.kva} kVA` : null,
+                      gen.serial_number ? `(${gen.serial_number})` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || 'Generator'
+                  const restriction = getGenRestriction(gen)
+                  return (
+                    <tr key={gen.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 text-slate-900 font-medium">
+                        {gen.manufacturer || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{gen.model || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {gen.kva !== null && gen.kva !== undefined ? gen.kva : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{gen.serial_number || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700">{gen.installation_date || '—'}</td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <DeleteActionButton
+                          recordLabel={genName}
+                          restrictedReason={restriction}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete({
+                              kind: 'generator',
+                              gen,
+                              recordName: genName,
+                              restrictedReason: restriction,
+                            })
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -612,6 +745,7 @@ export function CustomerProfilePage() {
                   <th className="px-4 py-3">Visit Completion</th>
                   <th className="px-4 py-3">AMC Amount</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -677,6 +811,35 @@ export function CustomerProfilePage() {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <StatusBadge status={isRenewed ? 'renewed' : c.effective_status} />
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
+                        <Link
+                          to={`/admin/contracts/${c.id}`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          View
+                        </Link>
+                        {(() => {
+                          const cRestriction = getContractDeleteRestriction(c, {
+                            visitCount: stats.total,
+                            hasChildRenewal: renewedSourceIds.has(c.id),
+                          })
+                          return (
+                            <DeleteActionButton
+                              recordLabel={c.contract_no}
+                              restrictedReason={cRestriction}
+                              onClick={() => {
+                                setDeleteError(null)
+                                setPendingDelete({
+                                  kind: 'contract',
+                                  contract: c,
+                                  recordName: c.contract_no,
+                                  restrictedReason: cRestriction,
+                                })
+                              }}
+                            />
+                          )
+                        })()}
                       </td>
                     </tr>
                   )
@@ -749,12 +912,39 @@ export function CustomerProfilePage() {
                       >
                         View
                       </Link>
+                      {q.status !== 'approved' && (
+                        <Link
+                          to={`/admin/quotations/${q.id}/edit`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          Edit
+                        </Link>
+                      )}
                       <Link
                         to={`/admin/quotations/${q.id}/pdf`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         PDF
                       </Link>
+                      {(() => {
+                        const qRestriction = getQuotationDeleteRestriction(q)
+                        const qLabel = `${q.quotation_no} (v${q.version})`
+                        return (
+                          <DeleteActionButton
+                            recordLabel={qLabel}
+                            restrictedReason={qRestriction}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                kind: 'quotation',
+                                quotation: q,
+                                recordName: qLabel,
+                                restrictedReason: qRestriction,
+                              })
+                            }}
+                          />
+                        )
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -818,12 +1008,40 @@ export function CustomerProfilePage() {
                       >
                         View
                       </Link>
+                      {inv.status !== 'approved' && (
+                        <Link
+                          to={`/admin/repair-invoices/${inv.id}/edit`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          Edit
+                        </Link>
+                      )}
                       <Link
                         to={`/admin/repair-invoices/${inv.id}/pdf`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         PDF
                       </Link>
+                      {(() => {
+                        const invPayCount = payments.filter((p) => p.invoice_id === inv.id).length
+                        const invRestriction = getRepairInvoiceDeleteRestriction(inv, invPayCount)
+                        const invLabel = inv.invoice_no || 'Draft Repair Invoice'
+                        return (
+                          <DeleteActionButton
+                            recordLabel={invLabel}
+                            restrictedReason={invRestriction}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                kind: 'invoice',
+                                invoice: inv,
+                                recordName: invLabel,
+                                restrictedReason: invRestriction,
+                              })
+                            }}
+                          />
+                        )
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -925,6 +1143,19 @@ export function CustomerProfilePage() {
           }}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        recordName={pendingDelete?.recordName ?? 'Record'}
+        restrictedReason={pendingDelete?.restrictedReason ?? null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmProfileDelete()}
+      />
     </div>
   )
 }

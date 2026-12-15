@@ -12,6 +12,14 @@ import type {
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
 import { RenewContractModal } from '../../components/amc/RenewContractModal'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  deleteQuotationItemSafely,
+  deleteQuotationSafely,
+  getQuotationDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 function formatINR(value: number | string | null | undefined): string {
   const num = Number(value ?? 0)
@@ -25,6 +33,7 @@ function formatINR(value: number | string | null | undefined): string {
 export function QuotationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { showToast } = useToast()
 
   const [quotation, setQuotation] = useState<Quotation | null>(null)
   const [items, setItems] = useState<QuotationItem[]>([])
@@ -43,6 +52,14 @@ export function QuotationDetailPage() {
   const [creatingVersion, setCreatingVersion] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'quotation' }
+    | { kind: 'item'; item: QuotationItem; restrictedReason: string | null }
+    | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchQuotation = useCallback(async () => {
     if (!id) {
@@ -256,6 +273,43 @@ export function QuotationDetailPage() {
     navigate(`/admin/quotations/${newId}/edit`)
   }
 
+  async function handleConfirmDelete() {
+    if (!quotation || !pendingDelete || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result =
+      pendingDelete.kind === 'quotation'
+        ? await deleteQuotationSafely(quotation)
+        : await deleteQuotationItemSafely(
+            pendingDelete.item.id,
+            pendingDelete.item.description,
+            quotation.status,
+            items.length
+          )
+
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const wasQuotation = pendingDelete.kind === 'quotation'
+    setPendingDelete(null)
+    showToast(result.message, 'success')
+
+    if (wasQuotation) {
+      navigate('/admin/quotations')
+    } else {
+      setActionSuccess(result.message)
+      void fetchQuotation()
+    }
+  }
+
   if (loading) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -294,6 +348,12 @@ export function QuotationDetailPage() {
     ? quotation.terms.map((t) => String(t).trim()).filter((t) => t.length > 0)
     : []
   const halfTaxRate = Number(quotation.tax_rate) / 2
+  const hasChildVersion = versions.some((v) => v.parent_quotation_id === quotation.id)
+  const quotationDeleteRestriction =
+    getQuotationDeleteRestriction(quotation) ||
+    (hasChildVersion
+      ? 'Cannot delete this quotation because newer quotation versions depend on it.'
+      : null)
 
   return (
     <div className="space-y-6">
@@ -374,6 +434,17 @@ export function QuotationDetailPage() {
                 {creatingVersion ? 'Creating Version...' : 'Create New Version'}
               </button>
             )}
+
+            <DeleteActionButton
+              variant="button"
+              label="Delete"
+              recordLabel={`${quotation.quotation_no} (v${quotation.version})`}
+              restrictedReason={quotationDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({ kind: 'quotation' })
+              }}
+            />
           </div>
         </div>
       </div>
@@ -592,27 +663,50 @@ export function QuotationDetailPage() {
                 <th className="px-4 py-3 w-16">S.No</th>
                 <th className="px-4 py-3">Description</th>
                 <th className="px-4 py-3 text-right w-40">Amount (INR)</th>
+                {!isApproved && <th className="px-4 py-3 text-right w-28">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={isApproved ? 3 : 4} className="px-4 py-6 text-center text-slate-500">
                     No line items found.
                   </td>
                 </tr>
               ) : (
-                items.map((item, idx) => (
-                  <tr key={item.id}>
-                    <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
-                    <td className="px-4 py-3 text-slate-900 whitespace-pre-wrap">
-                      {item.description}
-                    </td>
-                    <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
-                      {formatINR(item.amount)}
-                    </td>
-                  </tr>
-                ))
+                items.map((item, idx) => {
+                  const itemRestriction =
+                    items.length <= 1
+                      ? 'A quotation must retain at least one line item. Edit this item or delete the quotation instead.'
+                      : null
+                  return (
+                    <tr key={item.id}>
+                      <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
+                      <td className="px-4 py-3 text-slate-900 whitespace-pre-wrap">
+                        {item.description}
+                      </td>
+                      <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
+                        {formatINR(item.amount)}
+                      </td>
+                      {!isApproved && (
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <DeleteActionButton
+                            recordLabel={`Line Item #${idx + 1}`}
+                            restrictedReason={itemRestriction}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                kind: 'item',
+                                item,
+                                restrictedReason: itemRestriction,
+                              })
+                            }}
+                          />
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -739,6 +833,34 @@ export function QuotationDetailPage() {
           }}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        recordName={
+          pendingDelete?.kind === 'item'
+            ? pendingDelete.item.description.slice(0, 60) || 'Line Item'
+            : `${quotation.quotation_no} (v${quotation.version})`
+        }
+        recordDetails={
+          pendingDelete?.kind === 'item'
+            ? `Amount: ₹ ${formatINR(pendingDelete.item.amount)}`
+            : customer
+              ? `Customer: ${customer.name} · Grand Total: ₹ ${formatINR(quotation.total)}`
+              : null
+        }
+        restrictedReason={
+          pendingDelete?.kind === 'item'
+            ? pendingDelete.restrictedReason
+            : quotationDeleteRestriction
+        }
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

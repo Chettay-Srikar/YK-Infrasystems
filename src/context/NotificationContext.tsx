@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { useAuth } from './AuthContext'
 import { supabase } from '../lib/supabase'
+import { deleteNotificationSafely, type SafeDeleteResult } from '../lib/safeDelete'
 import type { NotificationRecord } from '../types/database'
 
 interface NotificationContextValue {
@@ -19,6 +20,7 @@ interface NotificationContextValue {
   refresh: () => Promise<void>
   markAsRead: (id: string) => Promise<void>
   markAllAsRead: () => Promise<void>
+  deleteNotification: (id: string) => Promise<SafeDeleteResult>
 }
 
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined)
@@ -107,6 +109,18 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.id, unreadCount, notifications])
 
+  const deleteNotification = useCallback(
+    async (id: string): Promise<SafeDeleteResult> => {
+      const isAdmin = profile?.role === 'admin'
+      const result = await deleteNotificationSafely(id, isAdmin)
+      if (result.ok) {
+        setNotifications((prev) => prev.filter((n) => n.id !== id))
+      }
+      return result
+    },
+    [profile?.role]
+  )
+
   return (
     <NotificationContext.Provider
       value={{
@@ -117,6 +131,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         refresh,
         markAsRead,
         markAllAsRead,
+        deleteNotification,
       }}
     >
       {children}

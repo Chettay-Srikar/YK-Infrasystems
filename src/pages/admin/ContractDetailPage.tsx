@@ -17,6 +17,15 @@ import { RenewContractModal } from '../../components/amc/RenewContractModal'
 import { RenewalComparisonCard } from '../../components/amc/RenewalComparisonCard'
 import { ContractTimeline } from '../../components/amc/ContractTimeline'
 import { StatusBadge } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  deleteContractSafely,
+  deleteVisitSafely,
+  getContractDeleteRestriction,
+  getVisitDeleteRestriction,
+} from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 function parseTerms(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
@@ -26,6 +35,7 @@ function parseTerms(raw: unknown): string[] {
 export function ContractDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { showToast } = useToast()
 
   const [contract, setContract] = useState<AmcContractView | null>(null)
   const [parentContract, setParentContract] = useState<AmcContractView | null>(null)
@@ -49,6 +59,14 @@ export function ContractDetailPage() {
   const [selectedVisitIds, setSelectedVisitIds] = useState<string[]>([])
   const [bulkWorkerId, setBulkWorkerId] = useState('')
   const [bulkAssigning, setBulkAssigning] = useState(false)
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'contract' }
+    | { kind: 'visit'; visit: VisitView; restrictedReason: string | null }
+    | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchContractDetails = useCallback(async () => {
     if (!id) {
@@ -279,6 +297,38 @@ export function ContractDetailPage() {
     void fetchContractDetails()
   }
 
+  async function handleConfirmDelete() {
+    if (!contract || !pendingDelete || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result =
+      pendingDelete.kind === 'contract'
+        ? await deleteContractSafely(contract)
+        : await deleteVisitSafely(pendingDelete.visit, contract.contract_no)
+
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const wasContract = pendingDelete.kind === 'contract'
+    setPendingDelete(null)
+    showToast(result.message, 'success')
+
+    if (wasContract) {
+      navigate('/admin/contracts')
+    } else {
+      setActionSuccess(result.message)
+      void fetchContractDetails()
+    }
+  }
+
   if (loading) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -314,6 +364,14 @@ export function ContractDetailPage() {
   const visitsAlreadyGenerated = visits.length > 0
   const isAlreadyRenewed = contract.status === 'renewed' || Boolean(childContract)
   const canInitiateRenewal = !isAlreadyRenewed && contract.status !== 'cancelled'
+  const contractDeleteRestriction =
+    getContractDeleteRestriction(contract, {
+      visitCount: visits.length,
+      hasChildRenewal: isAlreadyRenewed,
+    }) ||
+    (linkedQuotation?.converted_contract_id === contract.id
+      ? 'Cannot delete an AMC contract converted from an approved quotation. Edit the contract and set its status to Cancelled instead.'
+      : null)
 
   return (
     <div className="space-y-6">
@@ -373,6 +431,17 @@ export function ContractDetailPage() {
             >
               Edit Contract
             </button>
+
+            <DeleteActionButton
+              variant="button"
+              label="Delete Contract"
+              recordLabel={contract.contract_no}
+              restrictedReason={contractDeleteRestriction}
+              onClick={() => {
+                setDeleteError(null)
+                setPendingDelete({ kind: 'contract' })
+              }}
+            />
           </div>
         </div>
       </div>
@@ -812,13 +881,14 @@ export function ContractDetailPage() {
                   <th className="px-4 py-3">Scheduled Date</th>
                   <th className="px-4 py-3">Assigned Worker</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Details</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {visits.map((visit) => {
                   const worker = visit.worker_id ? workerMap.get(visit.worker_id) : null
                   const canSelect = visit.status !== 'completed'
+                  const visitRestriction = getVisitDeleteRestriction(visit)
                   return (
                     <tr key={visit.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
@@ -843,13 +913,25 @@ export function ContractDetailPage() {
                       <td className="px-4 py-3 whitespace-nowrap">
                         <StatusBadge status={visit.effective_status} />
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
                         <Link
                           to={`/admin/visits/${visit.id}`}
                           className="text-slate-700 hover:text-slate-900 font-medium"
                         >
                           View
                         </Link>
+                        <DeleteActionButton
+                          recordLabel={`${contract.contract_no} Visit #${visit.visit_no}`}
+                          restrictedReason={visitRestriction}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete({
+                              kind: 'visit',
+                              visit,
+                              restrictedReason: visitRestriction,
+                            })
+                          }}
+                        />
                       </td>
                     </tr>
                   )
@@ -942,6 +1024,34 @@ export function ContractDetailPage() {
           }}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        recordName={
+          pendingDelete?.kind === 'visit'
+            ? `${contract.contract_no} — Visit #${pendingDelete.visit.visit_no}`
+            : contract.contract_no
+        }
+        recordDetails={
+          pendingDelete?.kind === 'visit'
+            ? `Scheduled Date: ${formatIndianDate(pendingDelete.visit.scheduled_date)}`
+            : customer
+              ? `Customer: ${customer.name} · Period: ${formatIndianDate(contract.start_date)} – ${formatIndianDate(contract.end_date)}`
+              : null
+        }
+        restrictedReason={
+          pendingDelete?.kind === 'visit'
+            ? pendingDelete.restrictedReason
+            : contractDeleteRestriction
+        }
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

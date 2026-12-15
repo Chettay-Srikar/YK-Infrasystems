@@ -15,6 +15,10 @@ import type {
 import { ContractFormModal } from '../../components/ContractFormModal'
 import { RenewContractModal } from '../../components/amc/RenewContractModal'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { deleteContractSafely, getContractDeleteRestriction } from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 
 const EFFECTIVE_STATUSES: EffectiveContractStatus[] = [
   'active',
@@ -42,6 +46,7 @@ const PAGE_SIZE = 25
 export function ContractsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const initialView: ContractsView =
     searchParams.get('view') === 'renewal_queue' ? 'renewal_queue' : 'list'
 
@@ -69,6 +74,12 @@ export function ContractsPage() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingContract, setEditingContract] = useState<AmcContractView | null>(null)
   const [renewingContract, setRenewingContract] = useState<AmcContractView | null>(null)
+
+  const [deleteTarget, setDeleteTarget] = useState<
+    (AmcContractView & { visitStats: { total: number }; isRenewed: boolean }) | null
+  >(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const todayIST = getTodayIST()
 
@@ -157,6 +168,14 @@ export function ContractsPage() {
     }
     return map
   }, [visits])
+
+  const convertedContractIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const q of quotations) {
+      if (q.converted_contract_id) set.add(q.converted_contract_id)
+    }
+    return set
+  }, [quotations])
 
   // Enrich each contract with renewal linkage, days to expiry (IST), and visit summary
   const enrichedContracts = useMemo(() => {
@@ -424,7 +443,48 @@ export function ContractsPage() {
     const wasEditing = Boolean(editingContract)
     setModalOpen(false)
     setEditingContract(null)
-    setFeedback(wasEditing ? 'Contract updated successfully.' : 'Contract created successfully.')
+    const msg = wasEditing ? 'Contract updated successfully.' : 'Contract created successfully.'
+    setFeedback(msg)
+    showToast(msg, 'success')
+    void fetchData()
+  }
+
+  function resolveContractRestriction(c: {
+    id: string
+    status: AmcContractView['status']
+    visitStats: { total: number }
+    isRenewed: boolean
+  }): string | null {
+    const base = getContractDeleteRestriction(c, {
+      visitCount: c.visitStats.total,
+      hasChildRenewal: c.isRenewed,
+    })
+    if (base) return base
+    if (convertedContractIds.has(c.id)) {
+      return 'Cannot delete an AMC contract converted from an approved quotation. Edit the contract and set its status to Cancelled instead.'
+    }
+    return null
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteContractSafely(deleteTarget)
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    setDeleteTarget(null)
+    setFeedback(result.message)
+    showToast(result.message, 'success')
     void fetchData()
   }
 
@@ -793,6 +853,14 @@ export function ContractsPage() {
                             >
                               Edit
                             </button>
+                            <DeleteActionButton
+                              recordLabel={contract.contract_no}
+                              restrictedReason={resolveContractRestriction(contract)}
+                              onClick={() => {
+                                setDeleteError(null)
+                                setDeleteTarget(contract)
+                              }}
+                            />
                           </td>
                         </tr>
                       )
@@ -976,6 +1044,14 @@ export function ContractsPage() {
                               Renew
                             </button>
                           )}
+                          <DeleteActionButton
+                            recordLabel={c.contract_no}
+                            restrictedReason={resolveContractRestriction(c)}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setDeleteTarget(c)
+                            }}
+                          />
                         </td>
                       </tr>
                     )
@@ -1010,6 +1086,24 @@ export function ContractsPage() {
           }}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={deleteTarget ? deleteTarget.contract_no : 'AMC Contract'}
+        recordDetails={
+          deleteTarget
+            ? `Customer: ${customerMap.get(deleteTarget.customer_id)?.name ?? '—'} · Period: ${formatIndianDate(deleteTarget.start_date)} – ${formatIndianDate(deleteTarget.end_date)}`
+            : null
+        }
+        restrictedReason={deleteTarget ? resolveContractRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

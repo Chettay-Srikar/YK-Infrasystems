@@ -15,6 +15,10 @@ import type {
 } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
+import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
+import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { deleteVisitSafely, getVisitDeleteRestriction } from '../../lib/safeDelete'
+import { useToast } from '../../context/ToastContext'
 import {
   evaluateVisitReport,
   exportOperationsVisitsCSV,
@@ -35,6 +39,7 @@ const EFFECTIVE_VISIT_STATUSES: EffectiveVisitStatus[] = [
 
 export function VisitsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { showToast } = useToast()
 
   const [visits, setVisits] = useState<VisitView[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
@@ -42,8 +47,13 @@ export function VisitsPage() {
   const [generators, setGenerators] = useState<Generator[]>([])
   const [workers, setWorkers] = useState<Profile[]>([])
   const [reports, setReports] = useState<VisitReport[]>([])
+  const [invoiceCountsByVisit, setInvoiceCountsByVisit] = useState<Map<string, number>>(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const [deleteTarget, setDeleteTarget] = useState<EnrichedVisit | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   // Filters synchronized with URL query params (for KPI card deep-linking & compatibility)
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '')
@@ -99,7 +109,7 @@ export function VisitsPage() {
     setLoading(true)
     setError(null)
 
-    const [visitsRes, contractsRes, customersRes, generatorsRes, workersRes, reportsRes] =
+    const [visitsRes, contractsRes, customersRes, generatorsRes, workersRes, reportsRes, invRes] =
       await Promise.all([
         supabase
           .from('v_visits')
@@ -124,6 +134,7 @@ export function VisitsPage() {
           .eq('role', 'worker')
           .order('full_name', { ascending: true }),
         supabase.from('visit_reports').select('*'),
+        supabase.from('repair_invoices').select('visit_id').not('visit_id', 'is', null),
       ])
 
     if (
@@ -151,6 +162,14 @@ export function VisitsPage() {
       setGenerators((generatorsRes.data ?? []) as Generator[])
       setWorkers((workersRes.data ?? []) as Profile[])
       setReports((reportsRes.data ?? []) as VisitReport[])
+
+      const invCounts = new Map<string, number>()
+      if (!invRes.error && invRes.data) {
+        for (const r of invRes.data as { visit_id: string | null }[]) {
+          if (r.visit_id) invCounts.set(r.visit_id, (invCounts.get(r.visit_id) ?? 0) + 1)
+        }
+      }
+      setInvoiceCountsByVisit(invCounts)
     }
 
     setLoading(false)
@@ -486,6 +505,40 @@ export function VisitsPage() {
 
   function handleExportCSV() {
     exportOperationsVisitsCSV(`visits-export-${getTodayIST()}.csv`, filteredVisits)
+  }
+
+  function resolveVisitRestriction(item: EnrichedVisit): string | null {
+    return getVisitDeleteRestriction(item.visit, {
+      hasReport: Boolean(item.report),
+      linkedInvoicesCount: invoiceCountsByVisit.get(item.visit.id) ?? 0,
+    })
+  }
+
+  async function handleConfirmDeleteVisit() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+
+    const result = await deleteVisitSafely(
+      deleteTarget.visit,
+      deleteTarget.contract?.contract_no
+    )
+    setDeleting(false)
+
+    if (!result.ok) {
+      setDeleteError(result.message)
+      if (!result.restricted) {
+        showToast(result.message, 'error')
+      }
+      return
+    }
+
+    const removedId = deleteTarget.visit.id
+    setDeleteTarget(null)
+    setSelectedIds((prev) => prev.filter((id) => id !== removedId))
+    setBulkSuccess(result.message)
+    showToast(result.message, 'success')
+    void fetchData()
   }
 
   const allEligibleSelected =
@@ -868,7 +921,7 @@ export function VisitsPage() {
                 <th className="px-4 py-3">Contract</th>
                 <th className="px-4 py-3">Assigned Worker</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Details</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -934,13 +987,25 @@ export function VisitsPage() {
                     <td className="px-4 py-3 whitespace-nowrap">
                       <StatusBadge status={visit.effective_status} />
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
                       <Link
                         to={`/admin/visits/${visit.id}`}
                         className="text-slate-700 hover:text-slate-900 font-medium"
                       >
                         View
                       </Link>
+                      <DeleteActionButton
+                        recordLabel={
+                          contract
+                            ? `${contract.contract_no} Visit #${visit.visit_no}`
+                            : `Visit #${visit.visit_no}`
+                        }
+                        restrictedReason={resolveVisitRestriction(item)}
+                        onClick={() => {
+                          setDeleteError(null)
+                          setDeleteTarget(item)
+                        }}
+                      />
                     </td>
                   </tr>
                 )
@@ -1022,6 +1087,35 @@ export function VisitsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        recordName={
+          deleteTarget
+            ? deleteTarget.contract
+              ? `${deleteTarget.contract.contract_no} — Visit #${deleteTarget.visit.visit_no}`
+              : `Visit #${deleteTarget.visit.visit_no}`
+            : 'Visit'
+        }
+        recordDetails={
+          deleteTarget
+            ? [
+                deleteTarget.customer ? `Customer: ${deleteTarget.customer.name}` : null,
+                `Scheduled: ${formatIndianDate(deleteTarget.visit.scheduled_date)}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : null
+        }
+        restrictedReason={deleteTarget ? resolveVisitRestriction(deleteTarget) : null}
+        error={deleteError}
+        deleting={deleting}
+        onCancel={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
+        onConfirm={() => void handleConfirmDeleteVisit()}
+      />
     </div>
   )
 }

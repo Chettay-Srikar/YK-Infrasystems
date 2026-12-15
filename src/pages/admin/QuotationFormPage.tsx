@@ -14,6 +14,8 @@ import type {
   QuotationStatus,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { TrashIcon } from '../../components/DeleteActionButton'
+import { buildDefaultQuotationTerms } from '../../lib/ykQuotationDefaults'
 
 function addDays(yyyyMmDd: string, days: number): string {
   const ms = Date.parse(`${yyyyMmDd}T00:00:00Z`) + days * 24 * 60 * 60 * 1000
@@ -265,8 +267,13 @@ export function QuotationFormPage() {
     } else {
       setRenewSourceContract(null)
       // Prepopulate defaults for a new quotation
-      if (settings?.default_terms) {
-        setTermsText(termsToText(settings.default_terms))
+      const configuredDefaultTerms = settings?.default_terms
+        ? termsToText(settings.default_terms)
+        : ''
+      if (configuredDefaultTerms.trim().length > 0) {
+        setTermsText(configuredDefaultTerms)
+      } else {
+        setTermsText(buildDefaultQuotationTerms(12, 12).join('\n'))
       }
 
       if (preselectedCustomerId) {
@@ -1034,10 +1041,16 @@ export function QuotationFormPage() {
                   <button
                     type="button"
                     disabled={submitting || items.length <= 1}
+                    title={
+                      items.length <= 1
+                        ? 'At least one quotation line item is required'
+                        : `Delete line item #${idx + 1}`
+                    }
                     onClick={() => handleRemoveItem(item.key)}
-                    className="text-xs font-medium text-red-700 hover:text-red-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-800 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Remove
+                    <TrashIcon className="h-3.5 w-3.5" />
+                    <span>Delete</span>
                   </button>
                 </div>
               </div>
