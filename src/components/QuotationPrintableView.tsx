@@ -34,16 +34,28 @@ function formatINR(value: number | string | null | undefined): string {
   })
 }
 
-/** Formats YYYY-MM-DD as DD/Mon/YYYY (e.g. 31/Oct/2026) matching the reference PDF header */
-function formatSlashDate(ymd: string | null | undefined): string {
-  if (!ymd) return '—'
-  const parts = ymd.slice(0, 10).split('-')
-  if (parts.length !== 3) return ymd
+function toISTYmd(ts: string): string {
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ts.slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date)
+}
+
+/** Formats YYYY-MM-DD or ISO timestamp as DD/Mon/YYYY (e.g. 31/Oct/2026) matching the reference PDF header */
+function formatSlashDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  const ymd = value.length > 10 ? toISTYmd(value) : value.slice(0, 10)
+  const parts = ymd.split('-')
+  if (parts.length !== 3) return value
   const year = parts[0]
   const monthIdx = Number(parts[1]) - 1
   const day = parts[2].padStart(2, '0')
   const mon = MONTHS_SHORT[monthIdx]
-  if (!mon) return ymd
+  if (!mon) return value
   return `${day}/${mon}/${year}`
 }
 
@@ -107,11 +119,14 @@ export function QuotationPrintableView({
   const contactPhone = quotation.contact_phone?.trim() || customer?.phone?.trim() || ''
   const customerAddressView = buildCustomerAddressView(customer)
 
-  // Generator details
-  const generatorModel =
-    [generator?.manufacturer, generator?.model].filter(Boolean).join(' ') || '—'
+  // Generator details: Engine Number (serial_number), Model (model only, no manufacturer), KVA
+  const engineNumber = generator?.serial_number?.trim() || '—'
+  const generatorModelOnly = generator?.model?.trim() || '—'
   const generatorKva =
     generator?.kva !== null && generator?.kva !== undefined ? `${generator.kva} KVA` : '—'
+
+  // Quotation issue/created date (use DB created_at; never AMC start_date/end_date)
+  const quotationIssueDate = quotation.created_at || quotation.quote_date
 
   // Financial & GST calculations (using authoritative DB totals)
   const taxRate = Number(quotation.tax_rate ?? 0)
@@ -227,7 +242,7 @@ export function QuotationPrintableView({
               QUOTATION FOR DGSET ANNUAL MAINTENANCE CONTRACT
             </td>
             <td className="border border-black px-1.5 py-2 text-center font-bold whitespace-nowrap text-[11px]">
-              Date: {formatSlashDate(quotation.quote_date)}
+              Date: {formatSlashDate(quotationIssueDate)}
             </td>
           </tr>
 
@@ -266,9 +281,11 @@ export function QuotationPrintableView({
             </td>
           </tr>
 
-          {/* GENERATOR DETAILS HEADER */}
+          {/* ENGINE DETAILS HEADER (directly above AMC VISITS) */}
           <tr className="print-avoid-break">
-            <td colSpan={2} className="border border-black px-3 py-1" />
+            <td colSpan={2} className="border border-black px-2 py-1 text-center font-medium">
+              Engine Number :
+            </td>
             <td colSpan={2} className="border border-black px-2 py-1 text-center font-medium">
               Model
             </td>
@@ -277,21 +294,27 @@ export function QuotationPrintableView({
             </td>
           </tr>
 
-          {/* GENERATOR DETAILS VALUES */}
+          {/* ENGINE DETAILS VALUES */}
           <tr className="print-avoid-break">
-            <td colSpan={2} className="border border-black px-3 py-1" />
             <td
               colSpan={2}
+              data-testid="yk-quotation-engine-number-cell"
               className="border border-black px-2 py-1 text-center font-semibold break-words"
             >
-              {generatorModel}
-              {generator?.serial_number && (
-                <span className="block text-[10px] font-normal text-neutral-700">
-                  S/N: {generator.serial_number}
-                </span>
-              )}
+              {engineNumber}
             </td>
-            <td colSpan={2} className="border border-black px-2 py-1 text-center font-semibold">
+            <td
+              colSpan={2}
+              data-testid="yk-quotation-model-cell"
+              className="border border-black px-2 py-1 text-center font-semibold break-words"
+            >
+              {generatorModelOnly}
+            </td>
+            <td
+              colSpan={2}
+              data-testid="yk-quotation-kva-cell"
+              className="border border-black px-2 py-1 text-center font-semibold"
+            >
               {generatorKva}
             </td>
           </tr>

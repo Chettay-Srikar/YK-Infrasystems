@@ -508,6 +508,7 @@ export async function installSupabaseMock(
         if (tableName === 'quotations') {
           base.quotation_no = base.quotation_no ?? `YK/AMC-NEW-26/${(tables.quotations?.length ?? 0) + 1}`
           base.version = base.version ?? 1
+          base.created_at = base.created_at ?? new Date().toISOString()
           base.subtotal = base.subtotal ?? 0
           base.cgst = base.cgst ?? 0
           base.sgst = base.sgst ?? 0

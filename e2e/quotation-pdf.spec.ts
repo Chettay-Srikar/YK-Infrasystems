@@ -44,10 +44,10 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
         {
           id: SAMPLE_GENERATOR_ID,
           customer_id: SAMPLE_CUSTOMER_ID,
-          manufacturer: 'EICHER',
-          model: 'TMTL-20',
-          kva: 20,
-          serial_number: null,
+          manufacturer: 'KOEL',
+          model: 'RB33',
+          kva: 30,
+          serial_number: '47.9015/1000046',
           installation_date: '2024-01-01',
         },
       ],
@@ -60,9 +60,9 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
           status: 'draft',
           customer_id: SAMPLE_CUSTOMER_ID,
           generator_id: SAMPLE_GENERATOR_ID,
-          quote_date: '2026-10-31',
-          start_date: '2026-11-01',
-          end_date: '2027-10-31',
+          quote_date: '2027-01-01',
+          start_date: '2027-01-01',
+          end_date: '2027-12-31',
           duration_months: 12,
           visits_count: 6,
           contact_person: 'Sri Venkateshwar Rao',
@@ -117,17 +117,25 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
     await expect(sheet).toContainText('M/s Mahindra Powerol')
     await expect(sheet).toContainText('Sales & Service')
 
-    // 3. Verify quotation header, customer, generator, schedule, pricing, terms, bank
+    // 3. Verify quotation header (uses created_at issue date, NOT AMC start_date), Engine Details row, AMC schedule
     await expect(sheet).toContainText('QUOTATION FOR DGSET ANNUAL MAINTENANCE CONTRACT')
     await expect(sheet).toContainText('YK/AMC-103-26/29')
-    await expect(sheet).toContainText('31/Oct/2026')
+    await expect(sheet).toContainText('Date: 31/Oct/2026')
+    await expect(sheet).not.toContainText('Date: 01/Jan/2027')
+    await expect(sheet).toContainText('Engine Number :')
+    const engineNoCell = sheet.getByTestId('yk-quotation-engine-number-cell')
+    const modelCell = sheet.getByTestId('yk-quotation-model-cell')
+    const kvaCell = sheet.getByTestId('yk-quotation-kva-cell')
+    await expect(engineNoCell).toHaveText('47.9015/1000046')
+    await expect(modelCell).toHaveText('RB33')
+    await expect(modelCell).not.toContainText('KOEL')
+    await expect(kvaCell).toHaveText('30 KVA')
     await expect(sheet).toContainText('M/S. Sai Enclave GreenHills Colony Road')
     await expect(sheet).toContainText('PIN: 500035')
     await expect(sheet).toContainText('CONTACT NO : 9491069028')
-    await expect(sheet).toContainText('20 KVA')
     await expect(sheet).toContainText('06 Visits')
-    await expect(sheet).toContainText('01-Nov-26')
-    await expect(sheet).toContainText('31-Oct-27')
+    await expect(sheet).toContainText('01-Jan-27')
+    await expect(sheet).toContainText('31-Dec-27')
     await expect(sheet).toContainText('12 Months')
     await expect(sheet).toContainText('8,000.00')
     await expect(sheet).toContainText('18%')
@@ -331,10 +339,10 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
         {
           id: SAMPLE_GENERATOR_ID,
           customer_id: SAMPLE_CUSTOMER_ID,
-          manufacturer: 'EICHER',
-          model: 'TMTL-20',
-          kva: 20,
-          serial_number: null,
+          manufacturer: 'KOEL',
+          model: 'RB33',
+          kva: 30,
+          serial_number: '47.9015/1000046',
           installation_date: '2024-01-01',
         },
       ],

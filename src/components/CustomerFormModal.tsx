@@ -21,6 +21,12 @@ function formatCustomerError(error: { code?: string; message?: string; details?:
     }
     return 'A customer with this name and phone number already exists.'
   }
+  if (error.code === '23502') {
+    const combined = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase()
+    if (combined.includes('phone') || combined.includes('contact_person')) {
+      return 'Database schema update required: please run the migration to make customers.phone and customers.contact_person nullable in Supabase.'
+    }
+  }
   return error.message || 'Failed to save customer. Please try again.'
 }
 
@@ -165,7 +171,7 @@ export function CustomerFormModal({ customer, onClose, onSaved }: CustomerFormMo
 
             <div>
               <label htmlFor="contact_person" className="block text-sm font-medium text-slate-700 mb-1">
-                Contact Person
+                Contact Person <span className="text-xs font-normal text-slate-400">(optional)</span>
               </label>
               <input
                 id="contact_person"
@@ -179,7 +185,7 @@ export function CustomerFormModal({ customer, onClose, onSaved }: CustomerFormMo
 
             <div>
               <label htmlFor="phone" className="block text-sm font-medium text-slate-700 mb-1">
-                Phone
+                Phone <span className="text-xs font-normal text-slate-400">(optional)</span>
               </label>
               <input
                 id="phone"
