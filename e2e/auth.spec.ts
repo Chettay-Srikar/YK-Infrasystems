@@ -14,7 +14,14 @@ test.describe('Authentication & Session Flows (Mocked Safe Environment)', () => 
   test('redirects unauthenticated root and protected routes to /login', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveURL(/\/login$/)
-    await expect(page.getByRole('heading', { name: /YK Infra Systems AMC/i })).toBeVisible()
+    const logo = page.locator('img[src="/yk-infra-logo.svg"]')
+    await expect(logo).toBeVisible()
+    const logoReady = await logo.evaluate(
+      (img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0
+    )
+    expect(logoReady).toBe(true)
+    await expect(page.getByRole('heading', { name: /^YK INFRA SYSTEMS$/i })).toBeVisible()
+    await expect(page.getByText(/^AMC MANAGEMENT PORTAL$/i)).toBeVisible()
 
     await page.goto('/admin/contracts')
     await expect(page).toHaveURL(/\/login$/)
