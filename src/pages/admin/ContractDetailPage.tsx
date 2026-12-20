@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { formatINR } from '../../lib/currency'
 import { formatIndianDate } from '../../lib/date'
 import { createWorkerVisitNotification } from '../../lib/notifications'
+import { computeScheduledVisitDates } from '../../lib/visitSchedule'
 import type {
   AmcContractView,
   Customer,
@@ -958,8 +959,8 @@ export function ContractDetailPage() {
           <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-lg p-6 space-y-4">
             <h3 className="text-lg font-semibold text-slate-900">Generate Maintenance Visits</h3>
             <p className="text-sm text-slate-600">
-              Scheduled maintenance visits will be generated automatically for this contract using
-              the database schedule function.
+              Scheduled maintenance visits will be distributed evenly across the contract duration
+              using the database schedule function.
             </p>
             <div className="rounded-md bg-slate-50 border border-slate-200 p-3 text-sm space-y-1">
               <p>
@@ -978,6 +979,29 @@ export function ContractDetailPage() {
                 {defaultWorker ? defaultWorker.full_name || defaultWorker.phone : 'Unassigned'}
               </p>
             </div>
+            {(() => {
+              const previewDates = computeScheduledVisitDates(
+                contract.start_date,
+                contract.end_date,
+                contract.visits_count
+              )
+              if (previewDates.length === 0) return null
+              return (
+                <div className="rounded-md border border-slate-200 bg-white p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                    Scheduled Visit Dates Preview
+                  </p>
+                  <ul className="max-h-40 overflow-y-auto grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-700">
+                    {previewDates.map((d, idx) => (
+                      <li key={`${idx}-${d}`}>
+                        <span className="font-medium text-slate-900">Visit #{idx + 1}:</span>{' '}
+                        {formatIndianDate(d)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            })()}
             <div className="flex justify-end gap-3 pt-2">
               <button
                 type="button"

@@ -14,7 +14,6 @@ const ADMIN_ROUTES = [
   '/admin/payments',
   '/admin/reports',
   '/admin/settings',
-  '/admin/audit-logs',
   '/admin/service-operations',
 ]
 

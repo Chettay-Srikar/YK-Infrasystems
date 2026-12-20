@@ -11,6 +11,16 @@ import type {
   VisitView,
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
+import { DgPmCheckSheetForm } from '../../components/DgPmCheckSheetForm'
+import {
+  buildInitialDgPmCheckSheet,
+  clearLocalDgPmDraft,
+  countCompletedChecklistItems,
+  loadLocalDgPmDraft,
+  parseDgPmCheckSheet,
+  saveLocalDgPmDraft,
+  type DgPmCheckSheetData,
+} from '../../lib/dgPmCheckSheet'
 
 const PENDING_SUGGESTIONS = [
   'Customer unavailable',
@@ -19,13 +29,6 @@ const PENDING_SUGGESTIONS = [
   'Technical issue',
   'Other',
 ]
-
-function parseActivities(text: string): string[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-}
 
 function formatWorkerError(error: { code?: string; message?: string }): string {
   if (error.code === '42501') {
@@ -42,7 +45,7 @@ function formatWorkerError(error: { code?: string; message?: string }): string {
 
 export function WorkerVisitDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
 
   const [visit, setVisit] = useState<VisitView | null>(null)
   const [contract, setContract] = useState<AmcContractView | null>(null)
@@ -65,10 +68,10 @@ export function WorkerVisitDetailPage() {
   const [pendingFormError, setPendingFormError] = useState<string | null>(null)
   const [markingPending, setMarkingPending] = useState(false)
 
-  // Service report & complete workflow
-  const [remarks, setRemarks] = useState('')
-  const [activitiesText, setActivitiesText] = useState('')
-  const [customerAckName, setCustomerAckName] = useState('')
+  // DG Preventive Maintenance Check Sheet state (Save Draft, Resume, Submit)
+  const [checkSheet, setCheckSheet] = useState<DgPmCheckSheetData | null>(null)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [draftStatusMessage, setDraftStatusMessage] = useState<string | null>(null)
   const [reportFormError, setReportFormError] = useState<string | null>(null)
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false)
   const [submittingReport, setSubmittingReport] = useState(false)
@@ -127,11 +130,16 @@ export function WorkerVisitDetailPage() {
     }
 
     const c = (contractRes.data as AmcContractView | null) ?? null
+    const loadedReport = (reportRes.data as VisitReport | null) ?? null
     setContract(c)
-    setReport((reportRes.data as VisitReport | null) ?? null)
+    setReport(loadedReport)
+
+    let loadedCustomer: Customer | null = null
+    let loadedGenerator: Generator | null = null
+    let lastCompletedDate: string | null = null
 
     if (c) {
-      const [custRes, genRes] = await Promise.all([
+      const [custRes, genRes, prevVisitsRes] = await Promise.all([
         supabase
           .from('customers')
           .select(
@@ -144,14 +152,55 @@ export function WorkerVisitDetailPage() {
           .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
           .eq('id', c.generator_id)
           .maybeSingle(),
+        supabase
+          .from('v_visits')
+          .select('id, scheduled_date, completed_at, status')
+          .eq('contract_id', c.id)
+          .eq('status', 'completed')
+          .neq('id', v.id)
+          .order('scheduled_date', { ascending: false })
+          .limit(1),
       ])
 
-      if (!custRes.error) setCustomer((custRes.data as Customer | null) ?? null)
-      if (!genRes.error) setGenerator((genRes.data as Generator | null) ?? null)
+      if (!custRes.error) {
+        loadedCustomer = (custRes.data as Customer | null) ?? null
+        setCustomer(loadedCustomer)
+      }
+      if (!genRes.error) {
+        loadedGenerator = (genRes.data as Generator | null) ?? null
+        setGenerator(loadedGenerator)
+      }
+      if (!prevVisitsRes.error && prevVisitsRes.data && prevVisitsRes.data.length > 0) {
+        const prev = prevVisitsRes.data[0] as { completed_at?: string | null; scheduled_date?: string }
+        lastCompletedDate = prev.completed_at
+          ? prev.completed_at.slice(0, 10)
+          : prev.scheduled_date ?? null
+      }
+    }
+
+    const dbSheet = loadedReport ? parseDgPmCheckSheet(loadedReport.activities) : null
+    if (dbSheet) {
+      setCheckSheet(dbSheet)
+    } else {
+      const localDraft = loadLocalDgPmDraft(v.id)
+      if (localDraft) {
+        setCheckSheet(localDraft)
+      } else {
+        setCheckSheet(
+          buildInitialDgPmCheckSheet({
+            visit: v,
+            contract: c,
+            customer: loadedCustomer,
+            generator: loadedGenerator,
+            workerProfile: profile,
+            lastCompletedVisitDate: lastCompletedDate,
+          })
+        )
+      }
     }
 
     setLoading(false)
-  }, [id, user?.id])
+  }, [id, user?.id, profile])
 
   useEffect(() => {
     void fetchVisitDetails()
@@ -237,15 +286,91 @@ export function WorkerVisitDetailPage() {
     void fetchVisitDetails()
   }
 
-  function handleValidateReportBeforeConfirm(e: FormEvent) {
-    e.preventDefault()
+  function buildSummaryRemarks(sheet: DgPmCheckSheetData): string | null {
+    const parts: string[] = []
+    if (sheet.customerRemarks.trim()) {
+      parts.push(`Customer Remarks: ${sheet.customerRemarks.trim()}`)
+    }
+    if (sheet.recommendationNotes.trim()) {
+      parts.push(`Technician Notes: ${sheet.recommendationNotes.trim()}`)
+    }
+    if (sheet.recommendedParts.length > 0) {
+      const partNames = sheet.recommendedParts
+        .map((p) => p.partName.trim())
+        .filter(Boolean)
+        .join(', ')
+      if (partNames) parts.push(`Suggested Parts: ${partNames}`)
+    }
+    return parts.length > 0 ? parts.join(' | ') : 'DG Preventive Maintenance Check Sheet completed.'
+  }
+
+  async function handleSaveDraft() {
+    if (!visit || !user?.id || !checkSheet || savingDraft) return
+    setSavingDraft(true)
     setReportFormError(null)
+    setDraftStatusMessage(null)
 
-    const trimmedRemarks = remarks.trim()
-    const activities = parseActivities(activitiesText)
+    const draftPayload: DgPmCheckSheetData = {
+      ...checkSheet,
+      sheetStatus: 'draft',
+      updatedAt: new Date().toISOString(),
+    }
 
-    if (!trimmedRemarks && activities.length === 0) {
-      setReportFormError('Please enter service remarks or at least one completed activity.')
+    // Always persist per-visit draft locally so worker never loses field progress
+    saveLocalDgPmDraft(visit.id, draftPayload)
+    setCheckSheet(draftPayload)
+
+    // Also persist draft to Supabase `visit_reports` when permitted by RLS
+    const dbPayload = {
+      visit_id: visit.id,
+      worker_id: user.id,
+      remarks: buildSummaryRemarks(draftPayload),
+      activities: draftPayload,
+      customer_ack_name: draftPayload.customerRepName.trim() || null,
+    }
+
+    if (report) {
+      const { error: updErr } = await supabase
+        .from('visit_reports')
+        .update({
+          remarks: dbPayload.remarks,
+          activities: dbPayload.activities,
+          customer_ack_name: dbPayload.customer_ack_name,
+        })
+        .eq('id', report.id)
+      if (!updErr) {
+        setReport({ ...report, ...dbPayload })
+      }
+    } else {
+      const { data: inserted, error: insErr } = await supabase
+        .from('visit_reports')
+        .insert(dbPayload)
+        .select('*')
+        .maybeSingle()
+      if (!insErr && inserted) {
+        setReport(inserted as VisitReport)
+      }
+    }
+
+    setSavingDraft(false)
+    setDraftStatusMessage('Draft saved! You can safely exit and resume this check sheet later.')
+  }
+
+  function handleValidateReportBeforeConfirm() {
+    setReportFormError(null)
+    setDraftStatusMessage(null)
+    if (!checkSheet) return
+
+    const { answered } = countCompletedChecklistItems(checkSheet)
+    const hasRemarks =
+      Boolean(checkSheet.customerRemarks.trim()) ||
+      Boolean(checkSheet.recommendationNotes.trim()) ||
+      checkSheet.recommendedParts.length > 0
+
+    if (answered === 0 && !hasRemarks) {
+      setReportFormError(
+        'Please complete at least one checklist item or enter remarks before submitting the check sheet.'
+      )
       return
     }
 
@@ -253,30 +378,48 @@ export function WorkerVisitDetailPage() {
   }
 
   async function handleSubmitReportAndComplete() {
-    if (!visit || !user?.id || submittingReport) return
-    if (visit.status === 'completed' || report) return
+    if (!visit || !user?.id || !checkSheet || submittingReport) return
+    if (visit.status === 'completed') return
 
-    const trimmedRemarks = remarks.trim()
-    const activities = parseActivities(activitiesText)
-    const trimmedAck = customerAckName.trim()
+    const submittedSheet: DgPmCheckSheetData = {
+      ...checkSheet,
+      sheetStatus: 'submitted',
+      updatedAt: new Date().toISOString(),
+    }
+
+    const dbPayload = {
+      visit_id: visit.id,
+      worker_id: user.id,
+      remarks: buildSummaryRemarks(submittedSheet),
+      activities: submittedSheet,
+      customer_ack_name: submittedSheet.customerRepName.trim() || null,
+    }
 
     setSubmittingReport(true)
     setActionError(null)
     setActionSuccess(null)
 
-    // Step 1: Insert the service report (UNIQUE per visit_id)
-    const { error: insertError } = await supabase.from('visit_reports').insert({
-      visit_id: visit.id,
-      worker_id: user.id,
-      remarks: trimmedRemarks || null,
-      activities,
-      customer_ack_name: trimmedAck || null,
-    })
+    let reportError: { code?: string; message?: string } | null = null
 
-    if (insertError) {
+    if (report) {
+      const { error: updErr } = await supabase
+        .from('visit_reports')
+        .update({
+          remarks: dbPayload.remarks,
+          activities: dbPayload.activities,
+          customer_ack_name: dbPayload.customer_ack_name,
+        })
+        .eq('id', report.id)
+      reportError = updErr
+    } else {
+      const { error: insErr } = await supabase.from('visit_reports').insert(dbPayload)
+      reportError = insErr
+    }
+
+    if (reportError) {
       setSubmittingReport(false)
       setConfirmSubmitOpen(false)
-      setActionError(formatWorkerError(insertError))
+      setActionError(formatWorkerError(reportError))
       return
     }
 
@@ -295,18 +438,18 @@ export function WorkerVisitDetailPage() {
     setSubmittingReport(false)
     setConfirmSubmitOpen(false)
 
+    clearLocalDgPmDraft(visit.id)
+
     if (completeError || !updatedVisit || updatedVisit.length === 0) {
       setActionError(
-        'Your service report was saved, but marking the visit as completed failed. Please tap "Complete Visit" below to finish.'
+        'Your DG Preventive Maintenance Check Sheet was saved, but marking the visit as completed failed. Please tap "Complete Visit" below to finish.'
       )
       void fetchVisitDetails()
       return
     }
 
-    setRemarks('')
-    setActivitiesText('')
-    setCustomerAckName('')
-    setActionSuccess('Service report submitted and visit marked as completed.')
+    setCheckSheet(submittedSheet)
+    setActionSuccess('DG Preventive Maintenance Check Sheet submitted and visit marked as completed.')
     void fetchVisitDetails()
   }
 
@@ -379,8 +522,12 @@ export function WorkerVisitDetailPage() {
   const canStart = visit.status === 'scheduled' || visit.status === 'assigned' || visit.status === 'pending'
   const canMarkPending = !isCompleted
 
+  const existingParsedSheet = report ? parseDgPmCheckSheet(report.activities) : null
+  const isSubmittedReport = Boolean(
+    report && (!existingParsedSheet || existingParsedSheet.sheetStatus === 'submitted')
+  )
   const existingActivities =
-    report && Array.isArray(report.activities)
+    !existingParsedSheet && report && Array.isArray(report.activities)
       ? report.activities.map((item) =>
           typeof item === 'string' ? item : JSON.stringify(item)
         )
@@ -576,43 +723,65 @@ export function WorkerVisitDetailPage() {
         </section>
       </div>
 
-      {/* Service Report Section */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <h3 className="text-base font-semibold text-slate-900">Service Report</h3>
+      {/* Service Report / Activities Performed — DG Preventive Maintenance Check Sheet */}
+      <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-semibold text-slate-900">
+            Activities Performed — DG Preventive Maintenance Check Sheet
+          </h3>
+          {isSubmittedReport && existingParsedSheet && (
+            <Link
+              to={`/worker/visits/${visit.id}/pdf`}
+              className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-white hover:bg-slate-800"
+            >
+              Preview / Print PDF
+            </Link>
+          )}
+        </div>
 
-        {report ? (
+        {isSubmittedReport && report ? (
           <div className="space-y-4 text-sm">
             <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
               Service report submitted on {formatTimestampIST(report.submitted_at)}. Duplicate
               reports are not allowed.
             </div>
 
-            <div>
-              <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-                Remarks / Observations
-              </h4>
-              <p className="text-slate-800 whitespace-pre-wrap">{report.remarks || '—'}</p>
-            </div>
+            {existingParsedSheet ? (
+              <DgPmCheckSheetForm
+                value={existingParsedSheet}
+                onChange={() => {}}
+                readOnly
+              />
+            ) : (
+              <>
+                <div>
+                  <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+                    Remarks / Observations
+                  </h4>
+                  <p className="text-slate-800 whitespace-pre-wrap">{report.remarks || '—'}</p>
+                </div>
 
-            {existingActivities.length > 0 && (
-              <div>
-                <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-                  Activities Performed
-                </h4>
-                <ul className="list-disc pl-5 space-y-1 text-slate-800">
-                  {existingActivities.map((act, idx) => (
-                    <li key={idx}>{act}</li>
-                  ))}
-                </ul>
-              </div>
+                {existingActivities.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+                      Activities Performed
+                    </h4>
+                    <ul className="list-disc pl-5 space-y-1 text-slate-800">
+                      {existingActivities.map((act, idx) => (
+                        <li key={idx}>{act}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+                    Customer Acknowledgement Name
+                  </h4>
+                  <p className="text-slate-800">{report.customer_ack_name || '—'}</p>
+                </div>
+              </>
             )}
-
-            <div>
-              <h4 className="text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-                Customer Acknowledgement Name
-              </h4>
-              <p className="text-slate-800">{report.customer_ack_name || '—'}</p>
-            </div>
 
             {!isCompleted && (
               <div className="pt-3 border-t border-slate-200">
@@ -633,77 +802,25 @@ export function WorkerVisitDetailPage() {
           </p>
         ) : !isInProgress ? (
           <p className="text-sm text-slate-600">
-            Start this visit first to fill out the service report and complete the visit.
+            Start this visit first to fill out the DG Preventive Maintenance Check Sheet and
+            complete the visit.
           </p>
-        ) : (
-          <form onSubmit={handleValidateReportBeforeConfirm} className="space-y-4">
-            {reportFormError && (
-              <div
-                role="alert"
-                className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-              >
-                {reportFormError}
-              </div>
-            )}
-
-            <div>
-              <label htmlFor="remarks" className="block text-sm font-medium text-slate-700 mb-1">
-                Service Remarks / Observations <span className="text-red-600">*</span>
-              </label>
-              <textarea
-                id="remarks"
-                rows={4}
-                required
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                disabled={submittingReport}
-                placeholder="Describe inspection findings, work performed, issues found, or recommendations..."
-                className="w-full rounded-md border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="activities" className="block text-sm font-medium text-slate-700 mb-1">
-                Maintenance Activities Performed (one per line)
-              </label>
-              <textarea
-                id="activities"
-                rows={4}
-                value={activitiesText}
-                onChange={(e) => setActivitiesText(e.target.value)}
-                disabled={submittingReport}
-                placeholder={'Checked engine oil level\nInspected battery voltage and terminals\nChecked coolant level and belts'}
-                className="w-full rounded-md border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="customer_ack_name"
-                className="block text-sm font-medium text-slate-700 mb-1"
-              >
-                Customer Acknowledgement Name
-              </label>
-              <input
-                id="customer_ack_name"
-                type="text"
-                value={customerAckName}
-                onChange={(e) => setCustomerAckName(e.target.value)}
-                disabled={submittingReport}
-                placeholder="Name of customer representative on site"
-                className="w-full rounded-md border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submittingReport}
-              className="w-full rounded-md bg-emerald-700 px-4 py-3.5 text-base font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-            >
-              {submittingReport ? 'Submitting...' : 'Submit Report & Complete Visit'}
-            </button>
-          </form>
-        )}
+        ) : checkSheet ? (
+          <DgPmCheckSheetForm
+            value={checkSheet}
+            onChange={(next) => {
+              setCheckSheet(next)
+              setDraftStatusMessage(null)
+              setReportFormError(null)
+            }}
+            onSaveDraft={() => void handleSaveDraft()}
+            onRequestSubmit={handleValidateReportBeforeConfirm}
+            savingDraft={savingDraft}
+            submitting={submittingReport}
+            draftStatusMessage={draftStatusMessage}
+            validationError={reportFormError}
+          />
+        ) : null}
       </section>
 
       {/* Start Visit Confirmation Modal */}

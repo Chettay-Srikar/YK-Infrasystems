@@ -14,6 +14,8 @@ import type {
 import { StatusBadge } from '../../components/StatusBadge'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { DgPmCheckSheetForm } from '../../components/DgPmCheckSheetForm'
+import { parseDgPmCheckSheet } from '../../lib/dgPmCheckSheet'
 import { formatIndianDate, formatTimestampIST } from '../../lib/date'
 import { formatINR } from '../../lib/currency'
 import { createWorkerVisitNotification } from '../../lib/notifications'
@@ -340,8 +342,10 @@ export function VisitDetailPage() {
     )
   }
 
+  const parsedCheckSheet = report ? parseDgPmCheckSheet(report.activities) : null
+
   const activities =
-    report && Array.isArray(report.activities)
+    !parsedCheckSheet && report && Array.isArray(report.activities)
       ? report.activities.map((item) =>
           typeof item === 'string' ? item : JSON.stringify(item)
         )
@@ -717,21 +721,63 @@ export function VisitDetailPage() {
       <section className="rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h3 className="text-base font-semibold text-slate-900">Visit Report</h3>
-          {report && (
-            <DeleteActionButton
-              variant="button"
-              label="Delete Report"
-              recordLabel={`Visit Report for ${visitTitle}`}
-              restrictedReason={reportDeleteRestriction}
-              onClick={() => {
-                setDeleteError(null)
-                setPendingDelete({ kind: 'report' })
-              }}
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {parsedCheckSheet && (
+              <Link
+                to={`/admin/visits/${visit.id}/pdf`}
+                className="rounded-md bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+              >
+                Preview / Download PDF
+              </Link>
+            )}
+            {report && (
+              <DeleteActionButton
+                variant="button"
+                label="Delete Report"
+                recordLabel={`Visit Report for ${visitTitle}`}
+                restrictedReason={reportDeleteRestriction}
+                onClick={() => {
+                  setDeleteError(null)
+                  setPendingDelete({ kind: 'report' })
+                }}
+              />
+            )}
+          </div>
         </div>
         {!report ? (
           <p className="text-sm text-slate-500">No visit report has been submitted for this visit yet.</p>
+        ) : parsedCheckSheet ? (
+          <div className="space-y-4">
+            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Submitted At
+                </dt>
+                <dd className="mt-1 text-slate-900">{formatTimestampIST(report.submitted_at)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Customer Acknowledgement
+                </dt>
+                <dd className="mt-1 text-slate-900">
+                  {parsedCheckSheet.customerRepName || report.customer_ack_name || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Report Number
+                </dt>
+                <dd className="mt-1 font-medium text-slate-900">
+                  {parsedCheckSheet.header.reportNumber || '—'}
+                </dd>
+              </div>
+            </dl>
+            <DgPmCheckSheetForm
+              value={parsedCheckSheet}
+              onChange={() => {}}
+              readOnly
+            />
+          </div>
         ) : (
           <div className="space-y-4 text-sm">
             <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">

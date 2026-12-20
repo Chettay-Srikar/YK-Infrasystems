@@ -34,6 +34,9 @@ const VisitsPage = lazy(() =>
 const VisitDetailPage = lazy(() =>
   import('./pages/admin/VisitDetailPage').then((m) => ({ default: m.VisitDetailPage }))
 )
+const VisitReportPrintPage = lazy(() =>
+  import('./pages/admin/VisitReportPrintPage').then((m) => ({ default: m.VisitReportPrintPage }))
+)
 const ServiceOperationsPage = lazy(() =>
   import('./pages/admin/ServiceOperationsPage').then((m) => ({ default: m.ServiceOperationsPage }))
 )
@@ -47,6 +50,16 @@ const QuotationsPage = lazy(() =>
 )
 const QuotationFormPage = lazy(() =>
   import('./pages/admin/QuotationFormPage').then((m) => ({ default: m.QuotationFormPage }))
+)
+const NormalQuotationFormPage = lazy(() =>
+  import('./pages/admin/NormalQuotationFormPage').then((m) => ({
+    default: m.NormalQuotationFormPage,
+  }))
+)
+const QuotationEditRouterPage = lazy(() =>
+  import('./pages/admin/QuotationEditRouterPage').then((m) => ({
+    default: m.QuotationEditRouterPage,
+  }))
 )
 const QuotationDetailPage = lazy(() =>
   import('./pages/admin/QuotationDetailPage').then((m) => ({ default: m.QuotationDetailPage }))
@@ -87,9 +100,6 @@ const ReportsPage = lazy(() =>
 )
 const SettingsPage = lazy(() =>
   import('./pages/admin/SettingsPage').then((m) => ({ default: m.SettingsPage }))
-)
-const AuditLogsPage = lazy(() =>
-  import('./pages/admin/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage }))
 )
 const NotificationsPage = lazy(() =>
   import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
@@ -143,6 +153,7 @@ export default function App() {
                   <Route path="contracts/:id" element={<ContractDetailPage />} />
                   <Route path="visits" element={<VisitsPage />} />
                   <Route path="visits/:id" element={<VisitDetailPage />} />
+                  <Route path="visits/:id/pdf" element={<VisitReportPrintPage />} />
                   <Route path="service-operations" element={<ServiceOperationsPage />} />
                   <Route
                     path="service-operations/dispatch-print"
@@ -150,8 +161,9 @@ export default function App() {
                   />
                   <Route path="quotations" element={<QuotationsPage />} />
                   <Route path="quotations/new" element={<QuotationFormPage />} />
+                  <Route path="quotations/new/normal" element={<NormalQuotationFormPage />} />
                   <Route path="quotations/:id" element={<QuotationDetailPage />} />
-                  <Route path="quotations/:id/edit" element={<QuotationFormPage />} />
+                  <Route path="quotations/:id/edit" element={<QuotationEditRouterPage />} />
                   <Route path="quotations/:id/pdf" element={<QuotationPrintPage />} />
                   <Route path="workers" element={<WorkersPage />} />
                   <Route path="workers/:id" element={<WorkerDetailPage />} />
@@ -168,7 +180,6 @@ export default function App() {
                   <Route path="payments" element={<PaymentsPage />} />
                   <Route path="reports" element={<ReportsPage />} />
                   <Route path="notifications" element={<NotificationsPage />} />
-                  <Route path="audit-logs" element={<AuditLogsPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/admin" replace />} />
                 </Route>
@@ -179,6 +190,7 @@ export default function App() {
                   <Route index element={<WorkerHomePage />} />
                   <Route path="visits" element={<WorkerVisitsPage />} />
                   <Route path="visits/:id" element={<WorkerVisitDetailPage />} />
+                  <Route path="visits/:id/pdf" element={<VisitReportPrintPage />} />
                   <Route path="notifications" element={<NotificationsPage />} />
                   <Route path="*" element={<Navigate to="/worker" replace />} />
                 </Route>

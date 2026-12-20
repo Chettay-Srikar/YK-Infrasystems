@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test'
+import { computeScheduledVisitDates } from '../../src/lib/visitSchedule'
 
 export const MOCK_ADMIN_ID = '00000000-0000-4000-8000-000000000001'
 export const MOCK_WORKER_ID = '00000000-0000-4000-8000-000000000002'
@@ -364,6 +365,7 @@ export async function installSupabaseMock(
   }
 
   const deletedRequests: { table: string; url: string }[] = []
+  let normalQuotationCounter = 0
 
   await page.route('**/auth/v1/**', async (route: Route) => {
     const req = route.request()
@@ -463,8 +465,256 @@ export async function installSupabaseMock(
     const url = new URL(req.url())
     const segments = url.pathname.split('/').filter(Boolean)
     const tableName = segments[segments.length - 1] ?? ''
+    const isRpc = segments[segments.length - 2] === 'rpc'
     const accept = (req.headers()['accept'] || '').toLowerCase()
     const wantsSingleObject = accept.includes('application/vnd.pgrst.object+json')
+
+    if (isRpc && tableName === 'next_normal_quotation_no') {
+      normalQuotationCounter += 1
+      const now = new Date()
+      const fyStart = now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1
+      const fy = `${String(fyStart % 100).padStart(2, '0')}/${String((fyStart + 1) % 100).padStart(2, '0')}`
+      const nextNo = `YK/QTN-${String(normalQuotationCounter).padStart(3, '0')}-${fy}`
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(nextNo),
+      })
+      return
+    }
+
+    if (isRpc && tableName === 'generate_visits') {
+      let body: Record<string, unknown> = {}
+      try {
+        body = (req.postDataJSON() as Record<string, unknown>) ?? {}
+      } catch {
+        body = {}
+      }
+      const contractId = String(body.p_contract ?? '')
+      const contract =
+        (tables.amc_contracts ?? []).find((c) => String(c.id) === contractId) ??
+        (tables.v_contracts ?? []).find((c) => String(c.id) === contractId)
+
+      if (!contract) {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Contract not found' }),
+        })
+        return
+      }
+
+      const existing = (tables.v_visits ?? []).filter((v) => String(v.contract_id) === contractId)
+      if (existing.length > 0) {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Visits already generated for this contract' }),
+        })
+        return
+      }
+
+      const dates = computeScheduledVisitDates(
+        String(contract.start_date ?? ''),
+        String(contract.end_date ?? ''),
+        Number(contract.visits_count ?? 0)
+      )
+      const workerId = (contract.default_worker_id as string | null) ?? null
+      const initialStatus = workerId ? 'assigned' : 'scheduled'
+
+      const generated = dates.map((d, idx) => ({
+        id: `40000000-0000-4000-8000-${String(Date.now() + idx).slice(-12).padStart(12, '0')}`,
+        contract_id: contractId,
+        visit_no: idx + 1,
+        scheduled_date: d,
+        worker_id: workerId,
+        status: initialStatus,
+        pending_reason: null,
+        rescheduled_from: null,
+        started_at: null,
+        completed_at: null,
+        effective_status: initialStatus,
+      }))
+
+      tables.visits = [...(tables.visits ?? []), ...generated]
+      tables.v_visits = [...(tables.v_visits ?? []), ...generated]
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(generated.length),
+      })
+      return
+    }
+
+    if (isRpc && tableName === 'approve_repair_invoice_with_stock') {
+      let body: Record<string, unknown> = {}
+      try {
+        body = (req.postDataJSON() as Record<string, unknown>) ?? {}
+      } catch {
+        body = {}
+      }
+      const invoiceId = String(body.p_invoice_id ?? '')
+      const inv = (tables.repair_invoices ?? []).find((r) => String(r.id) === invoiceId)
+      if (!inv) {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Repair invoice not found.' }),
+        })
+        return
+      }
+      if (inv.status === 'approved' || inv.stock_deducted === true) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ already_approved: true, deducted_count: 0 }),
+        })
+        return
+      }
+
+      const linkedItems = (tables.invoice_items ?? []).filter(
+        (it) => String(it.invoice_id) === invoiceId && it.material_id
+      )
+      const qtyByMat = new Map<string, number>()
+      for (const it of linkedItems) {
+        const mId = String(it.material_id)
+        qtyByMat.set(mId, (qtyByMat.get(mId) ?? 0) + Number(it.quantity ?? 0))
+      }
+
+      // Validate all stock before mutating any row (atomic rollback semantics)
+      for (const [mId, reqQty] of qtyByMat.entries()) {
+        const mat = (tables.materials ?? []).find((m) => String(m.id) === mId)
+        if (!mat) {
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: `Linked material (${mId}) no longer exists in inventory.` }),
+          })
+          return
+        }
+        const avail = Number(mat.stock_quantity ?? 0)
+        if (avail < reqQty) {
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              message: `Insufficient stock for "${mat.name}": requested ${reqQty}, available ${avail}.`,
+            }),
+          })
+          return
+        }
+      }
+
+      let deductedCount = 0
+      for (const [mId, reqQty] of qtyByMat.entries()) {
+        const mat = (tables.materials ?? []).find((m) => String(m.id) === mId)
+        if (mat) {
+          mat.stock_quantity = Math.round((Number(mat.stock_quantity ?? 0) - reqQty) * 100) / 100
+          deductedCount += 1
+        }
+      }
+
+      inv.status = 'approved'
+      inv.rejection_reason = null
+      inv.approved_at = new Date().toISOString()
+      inv.stock_deducted = true
+      inv.stock_deducted_at = new Date().toISOString()
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ already_approved: false, deducted_count: deductedCount }),
+      })
+      return
+    }
+
+    if (isRpc && tableName === 'approve_quotation_with_stock') {
+      let body: Record<string, unknown> = {}
+      try {
+        body = (req.postDataJSON() as Record<string, unknown>) ?? {}
+      } catch {
+        body = {}
+      }
+      const quotationId = String(body.p_quotation_id ?? '')
+      const q = (tables.quotations ?? []).find((r) => String(r.id) === quotationId)
+      if (!q) {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Quotation not found.' }),
+        })
+        return
+      }
+      if (q.status === 'approved' || q.stock_deducted === true) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ already_approved: true, deducted_count: 0 }),
+        })
+        return
+      }
+
+      const snap = (q.snapshot && typeof q.snapshot === 'object' ? q.snapshot : null) as Record<
+        string,
+        unknown
+      > | null
+      const isNormal = q.quotation_type === 'normal' || snap?.quotation_type === 'normal'
+      const qtyByMat = new Map<string, number>()
+
+      if (isNormal && snap && Array.isArray(snap.items)) {
+        for (const rawItem of snap.items as Array<Record<string, unknown>>) {
+          const mId = typeof rawItem.material_id === 'string' ? rawItem.material_id.trim() : ''
+          const reqQty = Number(rawItem.qty ?? 0)
+          if (mId && reqQty > 0) {
+            qtyByMat.set(mId, (qtyByMat.get(mId) ?? 0) + reqQty)
+          }
+        }
+      }
+
+      for (const [mId, reqQty] of qtyByMat.entries()) {
+        const mat = (tables.materials ?? []).find((m) => String(m.id) === mId)
+        if (!mat) {
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: `Linked material (${mId}) no longer exists in inventory.` }),
+          })
+          return
+        }
+        const avail = Number(mat.stock_quantity ?? 0)
+        if (avail < reqQty) {
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              message: `Insufficient stock for "${mat.name}": requested ${reqQty}, available ${avail}.`,
+            }),
+          })
+          return
+        }
+      }
+
+      let deductedCount = 0
+      for (const [mId, reqQty] of qtyByMat.entries()) {
+        const mat = (tables.materials ?? []).find((m) => String(m.id) === mId)
+        if (mat) {
+          mat.stock_quantity = Math.round((Number(mat.stock_quantity ?? 0) - reqQty) * 100) / 100
+          deductedCount += 1
+        }
+      }
+
+      q.status = 'approved'
+      q.stock_deducted = true
+      q.stock_deducted_at = new Date().toISOString()
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ already_approved: false, deducted_count: deductedCount }),
+      })
+      return
+    }
 
     if (req.method() === 'DELETE') {
       deletedRequests.push({ table: tableName, url: req.url() })
@@ -515,9 +765,62 @@ export async function installSupabaseMock(
           base.igst = base.igst ?? 0
           base.total = base.total ?? 0
         }
+        if (tableName === 'repair_invoices') {
+          base.created_at = base.created_at ?? new Date().toISOString()
+          base.materials_total = base.materials_total ?? 0
+          base.labour_charges = Number(base.labour_charges ?? 0)
+          base.additional_charges = Number(base.additional_charges ?? 0)
+          base.subtotal = Number(base.labour_charges) + Number(base.additional_charges)
+          const rate = Number(base.tax_rate ?? 0)
+          const tax = Math.round(Number(base.subtotal) * (rate / 100) * 100) / 100
+          if (base.gst_type === 'inter_state') {
+            base.cgst = 0
+            base.sgst = 0
+            base.igst = tax
+          } else {
+            base.cgst = Math.round((tax / 2) * 100) / 100
+            base.sgst = Math.round((tax - Number(base.cgst)) * 100) / 100
+            base.igst = 0
+          }
+          base.total = Math.round((Number(base.subtotal) + tax) * 100) / 100
+        }
+        if (tableName === 'invoice_items') {
+          const qty = Number(base.quantity ?? 0)
+          const price = Number(base.unit_price ?? 0)
+          base.line_total = Math.round(qty * price * 100) / 100
+        }
         return base
       })
       tables[tableName] = [...(tables[tableName] ?? []), ...created]
+      if (tableName === 'invoice_items') {
+        const affectedInvoiceIds = new Set(created.map((c) => String(c.invoice_id ?? '')))
+        for (const invId of affectedInvoiceIds) {
+          const inv = (tables.repair_invoices ?? []).find((row) => String(row.id) === invId)
+          if (!inv) continue
+          const invItems = (tables.invoice_items ?? []).filter((it) => String(it.invoice_id) === invId)
+          const materialsTotal =
+            Math.round(invItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0) * 100) / 100
+          const subtotal =
+            Math.round(
+              (materialsTotal + Number(inv.labour_charges ?? 0) + Number(inv.additional_charges ?? 0)) *
+                100
+            ) / 100
+          const rate = Number(inv.tax_rate ?? 0)
+          const tax = Math.round(subtotal * (rate / 100) * 100) / 100
+          inv.materials_total = materialsTotal
+          inv.subtotal = subtotal
+          if (inv.gst_type === 'inter_state') {
+            inv.cgst = 0
+            inv.sgst = 0
+            inv.igst = tax
+          } else {
+            inv.cgst = Math.round((tax / 2) * 100) / 100
+            inv.sgst = Math.round((tax - Number(inv.cgst)) * 100) / 100
+            inv.igst = 0
+          }
+          inv.total = Math.round((subtotal + tax) * 100) / 100
+        }
+      }
       if (tableName === 'quotation_items') {
         const affectedQuotationIds = new Set(created.map((c) => String(c.quotation_id ?? '')))
         for (const qId of affectedQuotationIds) {

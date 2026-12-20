@@ -162,7 +162,7 @@ test.describe('YK Infra Systems Official Invoice PDF Template', () => {
     await expect(sheet).toContainText('FILM NAGAR')
     await expect(sheet).toContainText('pro/3016')
     await expect(sheet).toContainText('13-Dec-26')
-    await expect(sheet).toContainText('Tax is payable on reverse charge')
+    await expect(sheet).not.toContainText('Tax is payable on reverse charge')
     await expect(sheet).toContainText('M/S. AUTUMN WEST APRTMENT')
     await expect(sheet).toContainText('AMARON HI-LIFE LUBS')
     await expect(sheet).toContainText('27101980')
@@ -333,7 +333,7 @@ test.describe('YK Infra Systems Official Invoice PDF Template', () => {
     await expect(sheet).toContainText('CGST (9%)')
     await expect(sheet).toContainText('SGST (9%)')
     await expect(sheet).toContainText('24,780.00')
-    await expect(sheet).toContainText('LABOUR / SERVICE CHARGES')
+    await expect(sheet).not.toContainText('LABOUR / SERVICE CHARGES')
     await expect(sheet).toContainText('ADDITIONAL CHARGES')
 
     const overflow = await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)
@@ -353,6 +353,438 @@ test.describe('YK Infra Systems Official Invoice PDF Template', () => {
       const pageMatches = pdfText.match(/\/Type\s*\/Page\b/g) ?? []
       expect(pageMatches.length).toBeGreaterThanOrEqual(2)
     }
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
+
+  test('assigns sequential FY invoice numbers (001/26-27, 002/26-27), maps Part No & HSN, removes Unit, and renders Terms table in PDF', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => pageErrors.push(err.message))
+
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    const mock = await installSupabaseMock(page, {
+      customers: [
+        {
+          id: INV_CUSTOMER_ID,
+          customer_code: '001/26-27',
+          name: 'M/S. Autumn West Apartment',
+          contact_person: 'Mr. Ramesh',
+          phone: '9848011122',
+          email: null,
+          address: 'Film Nagar, Hyderabad',
+          state: 'Telangana',
+          pincode: '500096',
+          gst_no: null,
+          site_location: 'Film Nagar, Hyderabad',
+        },
+      ],
+      generators: [
+        {
+          id: INV_GENERATOR_ID,
+          customer_id: INV_CUSTOMER_ID,
+          manufacturer: 'KOEL',
+          model: 'RB33',
+          kva: 30,
+          serial_number: '47.9015/1000046',
+          installation_date: '2024-01-01',
+        },
+      ],
+    })
+    // Clear pre-seeded repair_invoices so sequential series starts cleanly at 001/26-27
+    mock.tables.repair_invoices = []
+    mock.tables.invoice_items = []
+    mock.tables.company_settings = []
+
+    await signInAs(page, 'admin')
+
+    // 1. Create FIRST invoice -> should get 001/26-27 (not DRAFT-...)
+    await page.goto('/admin/repair-invoices/new')
+    await expect(page.getByTestId('next-invoice-no-preview')).toContainText('001/26-27')
+    await expect(page.locator('#invoice_no')).toHaveValue('001/26-27')
+    // Unit input and standalone Labour Charges input must NOT exist in the invoice form
+    await expect(page.locator('input[placeholder="nos"]')).toHaveCount(0)
+    await expect(page.locator('#labour_charges')).toHaveCount(0)
+
+    await page.locator('#customer_id').selectOption(INV_CUSTOMER_ID)
+    await page.locator('#generator_id').selectOption(INV_GENERATOR_ID)
+    await page.locator('#repair_description').fill('OIL SERVICE')
+    await page.getByLabel('Item 1 Name').fill('Air Filter')
+    await page.getByLabel('Item 1 Part No.').fill('00611571H1')
+    await page.getByLabel('Item 1 HSN').fill('84219900')
+    await page.getByLabel('Item 1 Qty').fill('2')
+    await page.getByLabel('Item 1 Unit Price').fill('850')
+    await page.getByRole('button', { name: /Create Repair Invoice/i }).click()
+
+    // Detail page shows exact same invoice number 001/26-27 and Part No / HSN columns
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+    await expect(page.getByRole('heading', { name: '001/26-27' })).toBeVisible()
+    await expect(page.locator('table')).toContainText('00611571H1')
+    await expect(page.locator('table')).toContainText('84219900')
+
+    // Open Edit page -> Part No. and HSN are retained cleanly
+    await page.getByRole('link', { name: 'Edit', exact: true }).click()
+    await expect(page.getByLabel('Item 1 Name')).toHaveValue('Air Filter')
+    await expect(page.getByLabel('Item 1 Part No.')).toHaveValue('00611571H1')
+    await expect(page.getByLabel('Item 1 HSN')).toHaveValue('84219900')
+    await page.getByRole('link', { name: /Back to Invoice Details/i }).click()
+
+    // Open PDF Preview -> verify 001/26-27, Part No column, HSN column, NO Part No under Description, and Terms table
+    await page.getByRole('link', { name: /Preview \/ Print PDF/i }).click()
+    const sheet = page.getByTestId('yk-invoice-pdf-sheet')
+    await expect(sheet).toBeVisible()
+    await expect(sheet).toContainText('001/26-27')
+    await expect(sheet).not.toContainText('DRAFT-')
+
+    // Verify row 1 cells: Description = Air Filter only, Part No. = 00611571H1, HSN = 84219900
+    const itemRow = sheet
+      .locator('table.yk-quotation-table')
+      .first()
+      .locator('tbody tr', { hasText: 'Air Filter' })
+      .first()
+    const cells = itemRow.locator('td')
+    await expect(cells.nth(1)).toHaveText('Air Filter')
+    await expect(cells.nth(2)).toHaveText('00611571H1')
+    await expect(cells.nth(3)).toHaveText('84219900')
+
+    // Verify Terms & Conditions table is present with the 4 official Repair Invoice default conditions
+    const termsTable = sheet.getByTestId('yk-invoice-terms-table')
+    await expect(termsTable).toBeVisible()
+    await expect(termsTable).toContainText('Pls find the terms & Conditions:')
+    await expect(termsTable).toContainText(
+      'Payment Terms: 100% payment shall be made in advance before the delivery of materials.'
+    )
+    await expect(termsTable).toContainText(
+      'Return & Refund Policy: Once the material is accepted, it shall not be returned or refunded under any circumstances.'
+    )
+    await expect(termsTable).toContainText(
+      'Invoiced Material: Once the material has been invoiced, it shall not be accepted for return or taken back under any circumstances.'
+    )
+    await expect(termsTable).toContainText(
+      'Jurisdiction: All disputes, if any, shall be subject to the exclusive jurisdiction of the courts in Rangareddy District, Telangana.'
+    )
+    await expect(termsTable).not.toContainText('Quotation Validity:')
+
+    if (ARTIFACT_DIR) {
+      fs.mkdirSync(ARTIFACT_DIR, { recursive: true })
+      await sheet.screenshot({
+        path: path.join(ARTIFACT_DIR, 'sample-invoice-v2-with-terms.png'),
+      })
+      const pdfBytes = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+      })
+      fs.writeFileSync(path.join(ARTIFACT_DIR, 'sample-invoice-v2-with-terms.pdf'), pdfBytes)
+      const pdfText = pdfBytes.toString('latin1')
+      expect(pdfText.startsWith('%PDF-')).toBe(true)
+      expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true)
+    }
+
+    // 2. Create SECOND invoice -> should get 002/26-27
+    await page.goto('/admin/repair-invoices/new')
+    await expect(page.getByTestId('next-invoice-no-preview')).toContainText('002/26-27')
+    await page.locator('#customer_id').selectOption(INV_CUSTOMER_ID)
+    await page.getByLabel('Item 1 Name').fill('Oil Filter')
+    await page.getByLabel('Item 1 Part No.').fill('OF-902')
+    await page.getByLabel('Item 1 Qty').fill('1')
+    await page.getByLabel('Item 1 Unit Price').fill('550')
+    await page.getByRole('button', { name: /Create Repair Invoice/i }).click()
+
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+    await expect(page.getByRole('heading', { name: '002/26-27' })).toBeVisible()
+
+    // Dashboard list shows both 001/26-27 and 002/26-27
+    await page.goto('/admin/repair-invoices')
+    await expect(page.locator('table')).toContainText('001/26-27')
+    await expect(page.locator('table')).toContainText('002/26-27')
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
+
+  test('computes pre-GST Amount (287 / 1.18 = 243.22), renders customer address vertical divider, supports per-invoice editable Terms, and places Add Item at bottom', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => pageErrors.push(err.message))
+
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    const mock = await installSupabaseMock(page, {
+      customers: [
+        {
+          id: INV_CUSTOMER_ID,
+          customer_code: '001/26-27',
+          name: 'M/S. Autumn West Apartment',
+          contact_person: 'Mr. Ramesh Kumar',
+          phone: '9848011122',
+          email: null,
+          address: 'Film Nagar, Hyderabad',
+          state: 'Telangana',
+          pincode: '500096',
+          gst_no: '36AABCA1234B1Z2',
+          site_location: 'Film Nagar, Hyderabad',
+        },
+      ],
+      generators: [
+        {
+          id: INV_GENERATOR_ID,
+          customer_id: INV_CUSTOMER_ID,
+          manufacturer: 'KOEL',
+          model: 'RB33',
+          kva: 30,
+          serial_number: '47.9015/1000046',
+          installation_date: '2024-01-01',
+        },
+      ],
+    })
+    mock.tables.repair_invoices = []
+    mock.tables.invoice_items = []
+    mock.tables.company_settings = []
+
+    await signInAs(page, 'admin')
+    await page.goto('/admin/repair-invoices/new')
+
+    await page.locator('#customer_id').selectOption(INV_CUSTOMER_ID)
+    await page.locator('#generator_id').selectOption(INV_GENERATOR_ID)
+    await page.locator('#repair_description').fill('FILTER REPLACEMENT')
+
+    // Item 1: exact prompt example (Qty 2, Unit Price 100 -> Amount 84.75, Total Value 169.50, Tax 30.51)
+    await page.getByLabel('Item 1 Name').fill('Diesel Filter')
+    await page.getByLabel('Item 1 Part No.').fill('DF-100-A')
+    await page.getByLabel('Item 1 HSN').fill('84212300')
+    await page.getByLabel('Item 1 Qty').fill('2')
+    await page.getByLabel('Item 1 Unit Price').fill('100')
+    await expect(page.getByText(/Amount \(Before GST\): ₹84\.75 · Total Value: ₹169\.50/)).toBeVisible()
+
+    // Click bottom "+ Add Item" button to add Item 2 (Qty 1, Unit Price 200 -> Amount 169.49, Total Value 169.49)
+    await page.getByTestId('add-item-bottom-btn').click()
+    await page.getByLabel('Item 2 Name').fill('Air Filter')
+    await page.getByLabel('Item 2 Part No.').fill('00611571H1')
+    await page.getByLabel('Item 2 HSN').fill('84219900')
+    await page.getByLabel('Item 2 Qty').fill('1')
+    await page.getByLabel('Item 2 Unit Price').fill('200')
+    await expect(page.getByText(/Amount \(Before GST\): ₹169\.49 · Total Value: ₹169\.49/)).toBeVisible()
+
+    // Customize Terms & Conditions for this invoice only:
+    // Verify the 4 default Repair Invoice conditions first, then edit condition 1, delete condition 4, and add a new custom condition
+    await expect(page.getByLabel('Condition 1', { exact: true })).toHaveValue(
+      'Payment Terms: 100% payment shall be made in advance before the delivery of materials.'
+    )
+    await expect(page.getByLabel('Condition 3', { exact: true })).toHaveValue(
+      'Invoiced Material: Once the material has been invoiced, it shall not be accepted for return or taken back under any circumstances.'
+    )
+    await page
+      .getByLabel('Condition 1', { exact: true })
+      .fill('Warranty valid for 6 months on replaced spare parts.')
+    await page.getByLabel('Delete Condition 4', { exact: true }).click()
+    await page.getByTestId('add-condition-bottom-btn').click()
+    await page
+      .getByLabel('Condition 4', { exact: true })
+      .fill('Payment: Net 7 days from invoice date.')
+
+    await page.getByRole('button', { name: /Create Repair Invoice/i }).click()
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+
+    // Reopen Edit mode, verify customized terms & prices round-trip without double-division, and re-save
+    await page.getByRole('link', { name: 'Edit', exact: true }).click()
+    await expect(page.getByLabel('Condition 1', { exact: true })).toHaveValue(
+      'Warranty valid for 6 months on replaced spare parts.'
+    )
+    await expect(page.getByLabel('Condition 4', { exact: true })).toHaveValue(
+      'Payment: Net 7 days from invoice date.'
+    )
+    await expect(page.getByText(/Amount \(Before GST\): ₹84\.75 · Total Value: ₹169\.50/)).toBeVisible()
+    await page.getByRole('button', { name: /Save Invoice Changes/i }).click()
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+
+    // Open PDF preview and verify all calculations & features
+    await page.getByRole('link', { name: /Preview \/ Print PDF/i }).click()
+    const sheet = page.getByTestId('yk-invoice-pdf-sheet')
+    await expect(sheet).toBeVisible()
+
+    // 1. Row 1: Qty 2.00 | Amount 84.75 | Total Value 169.50 (NOT 200.00!) | Tax Rate 18% | Tax Amount 30.51
+    const itemsTable = sheet.locator('table.yk-quotation-table').first()
+    const dieselCells = itemsTable.locator('tbody tr', { hasText: 'Diesel Filter' }).first().locator('td')
+    await expect(dieselCells.nth(1)).toHaveText('Diesel Filter')
+    await expect(dieselCells.nth(2)).toHaveText('DF-100-A')
+    await expect(dieselCells.nth(3)).toHaveText('84212300')
+    await expect(dieselCells.nth(4)).toHaveText('2.00')
+    await expect(dieselCells.nth(5)).toHaveText('84.75')
+    await expect(dieselCells.nth(6)).toHaveText('169.50')
+    await expect(dieselCells.nth(7)).toHaveText('18%')
+    await expect(dieselCells.nth(8)).toHaveText('30.51')
+
+    // Row 2: Qty 1.00 | Amount 169.49 | Total Value 169.49 | Tax Rate 18% | Tax Amount 30.51
+    const airCells = itemsTable.locator('tbody tr', { hasText: 'Air Filter' }).first().locator('td')
+    await expect(airCells.nth(4)).toHaveText('1.00')
+    await expect(airCells.nth(5)).toHaveText('169.49')
+    await expect(airCells.nth(6)).toHaveText('169.49')
+    await expect(airCells.nth(7)).toHaveText('18%')
+    await expect(airCells.nth(8)).toHaveText('30.51')
+
+    // Total Row & Summary: Qty 3.00 | Amount 254.24 | Total Value 338.99 | Tax 61.02 | Grand Total 400.01
+    const totalCells = itemsTable.locator('tbody tr', { hasText: 'Total' }).last().locator('td')
+    await expect(totalCells.nth(4)).toHaveText('3.00')
+    await expect(totalCells.nth(5)).toHaveText('254.24')
+    await expect(totalCells.nth(6)).toHaveText('338.99')
+    await expect(totalCells.nth(8)).toHaveText('61.02')
+    await expect(sheet).toContainText('338.99')
+    await expect(sheet).toContainText('30.51')
+    await expect(sheet).toContainText('61.02')
+    await expect(sheet).toContainText('400.01')
+
+    // 2. Customer Address vertical partition row has 2 distinct bordered cells
+    const partitionRow = sheet.getByTestId('yk-invoice-customer-partition-row')
+    await expect(partitionRow.locator('td')).toHaveCount(2)
+
+    // 3. Customized per-invoice Terms & Conditions appear in PDF
+    const termsTable = sheet.getByTestId('yk-invoice-terms-table')
+    await expect(termsTable).toContainText('1) Warranty valid for 6 months on replaced spare parts.')
+    await expect(termsTable).toContainText('4) Payment: Net 7 days from invoice date.')
+    await expect(termsTable).not.toContainText('Jurisdiction:')
+
+    if (ARTIFACT_DIR) {
+      fs.mkdirSync(ARTIFACT_DIR, { recursive: true })
+      await sheet.screenshot({
+        path: path.join(ARTIFACT_DIR, 'sample-invoice-v3-all-fixes.png'),
+      })
+    }
+
+    // 4. Verify a new second invoice still gets untouched 4 default Repair Invoice Terms & Conditions
+    await page.goto('/admin/repair-invoices/new')
+    await expect(page.getByLabel('Condition 1', { exact: true })).toHaveValue(
+      'Payment Terms: 100% payment shall be made in advance before the delivery of materials.'
+    )
+    await expect(page.getByLabel('Condition 2', { exact: true })).toHaveValue(
+      'Return & Refund Policy: Once the material is accepted, it shall not be returned or refunded under any circumstances.'
+    )
+    await expect(page.getByLabel('Condition 3', { exact: true })).toHaveValue(
+      'Invoiced Material: Once the material has been invoiced, it shall not be accepted for return or taken back under any circumstances.'
+    )
+    await expect(page.getByLabel('Condition 4', { exact: true })).toHaveValue(
+      'Jurisdiction: All disputes, if any, shall be subject to the exclusive jurisdiction of the courts in Rangareddy District, Telangana.'
+    )
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
+
+  test('supports editing Invoice Number on Create and Edit with duplicate validation', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => pageErrors.push(err.message))
+
+    const mock = await installSupabaseMock(page, {
+      customers: [
+        {
+          id: INV_CUSTOMER_ID,
+          customer_code: '001/26-27',
+          name: 'M/S. Autumn West Apartment',
+          contact_person: 'Mr. Ramesh Kumar',
+          phone: '9848011122',
+          email: null,
+          address: 'Film Nagar, Hyderabad',
+          state: 'Telangana',
+          pincode: '500096',
+          gst_no: '36AABCA1234B1Z2',
+          site_location: 'Film Nagar, Hyderabad',
+        },
+      ],
+      generators: [
+        {
+          id: INV_GENERATOR_ID,
+          customer_id: INV_CUSTOMER_ID,
+          manufacturer: 'KOEL',
+          model: 'RB33',
+          kva: 30,
+          serial_number: '47.9015/1000046',
+          installation_date: '2024-01-01',
+        },
+      ],
+    })
+    mock.tables.repair_invoices = [
+      {
+        id: SAMPLE_INVOICE_ID,
+        invoice_no: '015/26-27',
+        status: 'approved',
+        visit_id: null,
+        contract_id: null,
+        customer_id: INV_CUSTOMER_ID,
+        generator_id: INV_GENERATOR_ID,
+        repair_description: 'EXISTING ISSUED INVOICE',
+        photo_paths: [],
+        technician_remarks: null,
+        labour_charges: 0,
+        additional_charges: 0,
+        tax_rate: 18,
+        gst_type: 'intra_state',
+        materials_total: 1000,
+        subtotal: 1000,
+        cgst: 90,
+        sgst: 90,
+        igst: 0,
+        total: 1180,
+        created_by: null,
+        approved_by: null,
+        approved_at: '2026-12-13T05:00:00.000Z',
+        rejection_reason: null,
+        created_at: '2026-12-13T05:00:00.000Z',
+      },
+    ]
+    mock.tables.invoice_items = []
+    mock.tables.company_settings = []
+
+    await signInAs(page, 'admin')
+    await page.goto('/admin/repair-invoices/new')
+
+    // Default auto-populated next sequential number is 016/26-27
+    await expect(page.locator('#invoice_no')).toHaveValue('016/26-27')
+    await page.locator('#customer_id').selectOption(INV_CUSTOMER_ID)
+    await page.getByLabel('Item 1 Name').fill('Oil Filter')
+    await page.getByLabel('Item 1 Qty').fill('1')
+    await page.getByLabel('Item 1 Unit Price').fill('500')
+
+    // 1. Attempt duplicate invoice number 015/26-27 -> blocked with clear error
+    await page.locator('#invoice_no').fill('015/26-27')
+    await page.getByRole('button', { name: /Create Repair Invoice/i }).click()
+    await expect(page.getByRole('alert')).toContainText(/already exists/i)
+
+    // 2. Enter manual custom number 025/26-27 -> saved cleanly without overwriting
+    await page.locator('#invoice_no').fill('025/26-27')
+    await page.getByRole('button', { name: /Create Repair Invoice/i }).click()
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+    await expect(page.getByRole('heading', { name: '025/26-27' })).toBeVisible()
+
+    // 3. Edit saved invoice number -> change to 026/26-27 and verify detail + PDF + dashboard
+    await page.getByRole('link', { name: 'Edit', exact: true }).click()
+    await expect(page.locator('#invoice_no')).toHaveValue('025/26-27')
+    await page.locator('#invoice_no').fill('026/26-27')
+    await page.getByRole('button', { name: /Save Invoice Changes/i }).click()
+    await expect(page).toHaveURL(/\/admin\/repair-invoices\/[0-9a-f-]+$/)
+    await expect(page.getByRole('heading', { name: '026/26-27' })).toBeVisible()
+
+    await page.getByRole('link', { name: /Preview \/ Print PDF/i }).click()
+    await expect(page.getByTestId('yk-invoice-pdf-sheet')).toContainText('026/26-27')
+
+    await page.goto('/admin/repair-invoices')
+    await expect(page.locator('table')).toContainText('026/26-27')
+    await expect(page.locator('table')).toContainText('015/26-27')
 
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])

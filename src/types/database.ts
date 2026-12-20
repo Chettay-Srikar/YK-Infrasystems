@@ -7,6 +7,7 @@ export type VisitStatus = 'scheduled' | 'assigned' | 'in_progress' | 'completed'
 export type EffectiveVisitStatus = VisitStatus | 'overdue'
 
 export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'expired'
+export type QuotationType = 'amc' | 'normal'
 export type InvoiceStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
 export type PaymentStatus = 'unpaid' | 'partially_paid' | 'paid'
 export type GstType = 'intra_state' | 'inter_state'
@@ -94,11 +95,12 @@ export interface GeneratorFormInput {
 export interface Quotation {
   id: string
   quotation_no: string
+  quotation_type?: QuotationType
   version: number
   parent_quotation_id: string | null
   status: QuotationStatus
   customer_id: string
-  generator_id: string
+  generator_id: string | null
   quote_date: string
   start_date: string
   end_date: string
@@ -116,6 +118,8 @@ export interface Quotation {
   terms: unknown
   snapshot: unknown
   converted_contract_id: string | null
+  stock_deducted?: boolean
+  stock_deducted_at?: string | null
   created_at: string
 }
 
@@ -175,9 +179,12 @@ export interface VisitReport {
 export interface Material {
   id: string
   name: string
+  part_no?: string | null
+  hsn?: string | null
   description: string | null
   unit: string
   default_price: number
+  stock_quantity?: number | null
   is_active: boolean
 }
 
@@ -206,6 +213,8 @@ export interface RepairInvoice {
   approved_by: string | null
   approved_at: string | null
   rejection_reason: string | null
+  stock_deducted?: boolean
+  stock_deducted_at?: string | null
   created_at: string
 }
 
@@ -243,15 +252,4 @@ export interface NotificationRecord {
   link: string | null
   is_read: boolean
   created_at: string
-}
-
-export interface AuditLogRecord {
-  id: number
-  table_name: string
-  record_id: string | null
-  action: string
-  old_data: Record<string, unknown> | null
-  new_data: Record<string, unknown> | null
-  changed_by: string | null
-  changed_at: string
 }

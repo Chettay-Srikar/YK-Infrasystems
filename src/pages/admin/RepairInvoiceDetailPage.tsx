@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { formatTimestampIST, getTodayIST } from '../../lib/date'
 import { amountToIndianWords, derivePaymentSummary, formatINR } from '../../lib/currency'
+import { parseInvoiceItemMeta } from '../../lib/invoiceItemMeta'
+import { parseInvoiceTermsAndRemarks } from '../../lib/invoiceTerms'
 import type {
   CompanySettings,
   Customer,
@@ -175,22 +177,31 @@ export function RepairInvoiceDetailPage() {
     setActionError(null)
     setActionSuccess(null)
 
-    const { error: updateError } = await supabase
-      .from('repair_invoices')
-      .update({ status: 'approved', rejection_reason: null })
-      .eq('id', invoice.id)
+    const { data, error: rpcError } = await supabase.rpc('approve_repair_invoice_with_stock', {
+      p_invoice_id: invoice.id,
+    })
 
     setApproving(false)
     setConfirmApproveOpen(false)
 
-    if (updateError) {
-      setActionError(updateError.message || 'Failed to approve repair invoice.')
+    if (rpcError) {
+      setActionError(rpcError.message || 'Failed to approve repair invoice.')
       return
     }
 
-    setActionSuccess(
-      'Repair invoice approved! An invoice number has been generated and the invoice is now frozen.'
-    )
+    const result = (data as { already_approved?: boolean; deducted_count?: number } | null) ?? null
+    if (result?.already_approved) {
+      setActionSuccess('This repair invoice is already approved. No additional stock was deducted.')
+    } else if (result && (result.deducted_count ?? 0) > 0) {
+      window.dispatchEvent(new CustomEvent('yk:inventory-updated'))
+      setActionSuccess(
+        `Repair invoice approved! Inventory stock updated for ${result.deducted_count} linked ${result.deducted_count === 1 ? 'material' : 'materials'} and the invoice is now frozen.`
+      )
+    } else {
+      setActionSuccess(
+        'Repair invoice approved! The invoice is now frozen.'
+      )
+    }
     void fetchInvoiceDetails()
   }
 
@@ -626,27 +637,33 @@ export function RepairInvoiceDetailPage() {
       </div>
 
       {/* Repair Notes */}
-      {(invoice.repair_description || invoice.technician_remarks) && (
-        <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-3 text-sm">
-          <h3 className="text-base font-semibold text-slate-900">Repair Description & Notes</h3>
-          {invoice.repair_description && (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Description
-              </p>
-              <p className="mt-1 text-slate-800 whitespace-pre-wrap">{invoice.repair_description}</p>
-            </div>
-          )}
-          {invoice.technician_remarks && (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Remarks / Notes
-              </p>
-              <p className="mt-1 text-slate-800 whitespace-pre-wrap">{invoice.technician_remarks}</p>
-            </div>
-          )}
-        </section>
-      )}
+      {(() => {
+        const cleanRemarks = parseInvoiceTermsAndRemarks(invoice, company).remarks
+        if (!invoice.repair_description && !cleanRemarks) return null
+        return (
+          <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-3 text-sm">
+            <h3 className="text-base font-semibold text-slate-900">Repair Description & Notes</h3>
+            {invoice.repair_description && (
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Description
+                </p>
+                <p className="mt-1 text-slate-800 whitespace-pre-wrap">
+                  {invoice.repair_description}
+                </p>
+              </div>
+            )}
+            {cleanRemarks && (
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Remarks / Notes
+                </p>
+                <p className="mt-1 text-slate-800 whitespace-pre-wrap">{cleanRemarks}</p>
+              </div>
+            )}
+          </section>
+        )
+      })()}
 
       {/* Itemized Charges & Totals */}
       <section className="rounded-lg border border-slate-200 bg-white">
@@ -660,8 +677,9 @@ export function RepairInvoiceDetailPage() {
               <tr>
                 <th className="px-4 py-3 w-14">S.No</th>
                 <th className="px-4 py-3">Item & Description</th>
+                <th className="px-4 py-3">Part No.</th>
+                <th className="px-4 py-3">HSN</th>
                 <th className="px-4 py-3 text-right">Qty</th>
-                <th className="px-4 py-3">Unit</th>
                 <th className="px-4 py-3 text-right">Unit Price</th>
                 <th className="px-4 py-3 text-right">Line Total</th>
                 {!isApproved && <th className="px-4 py-3 text-right">Actions</th>}
@@ -670,12 +688,13 @@ export function RepairInvoiceDetailPage() {
             <tbody className="divide-y divide-slate-200">
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={isApproved ? 6 : 7} className="px-4 py-5 text-center text-slate-500">
+                  <td colSpan={isApproved ? 7 : 8} className="px-4 py-5 text-center text-slate-500">
                     No spare parts or material items listed.
                   </td>
                 </tr>
               ) : (
                 items.map((item, idx) => {
+                  const meta = parseInvoiceItemMeta(item)
                   const itemRestriction =
                     items.length <= 1 && !hasNonItemCharges
                       ? 'Cannot delete the only line item when labour and additional charges are ₹0. Add charges or delete the draft invoice instead.'
@@ -685,12 +704,13 @@ export function RepairInvoiceDetailPage() {
                       <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-slate-900">{item.name}</p>
-                        {item.description && (
-                          <p className="text-xs text-slate-600">{item.description}</p>
+                        {meta.notes && (
+                          <p className="text-xs text-slate-600">{meta.notes}</p>
                         )}
                       </td>
+                      <td className="px-4 py-3 text-slate-700">{meta.partNo || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700">{meta.hsn || '—'}</td>
                       <td className="px-4 py-3 text-right text-slate-800">{item.quantity}</td>
-                      <td className="px-4 py-3 text-slate-700">{item.unit}</td>
                       <td className="px-4 py-3 text-right text-slate-800 whitespace-nowrap">
                         {formatINR(item.unit_price)}
                       </td>
@@ -734,10 +754,12 @@ export function RepairInvoiceDetailPage() {
               <dt className="text-slate-600">Materials Total</dt>
               <dd className="text-slate-900">{formatINR(invoice.materials_total)}</dd>
             </div>
-            <div className="flex justify-between">
-              <dt className="text-slate-600">Labour Charges</dt>
-              <dd className="text-slate-900">{formatINR(invoice.labour_charges)}</dd>
-            </div>
+            {Number(invoice.labour_charges) > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Labour Charges</dt>
+                <dd className="text-slate-900">{formatINR(invoice.labour_charges)}</dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="text-slate-600">Additional Charges</dt>
               <dd className="text-slate-900">{formatINR(invoice.additional_charges)}</dd>

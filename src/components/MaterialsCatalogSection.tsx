@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { formatINR } from '../lib/currency'
+import { parseInvoiceItemMeta } from '../lib/invoiceItemMeta'
 import { deleteMaterialSafely } from '../lib/safeDelete'
 import { useToast } from '../context/ToastContext'
 import type { Material } from '../types/database'
@@ -9,17 +10,21 @@ import { DeleteActionButton } from './DeleteActionButton'
 
 interface MaterialFormState {
   name: string
-  description: string
-  unit: string
+  part_no: string
+  hsn: string
+  stock_quantity: string
   default_price: string
+  description: string
   is_active: boolean
 }
 
 const EMPTY_MATERIAL_FORM: MaterialFormState = {
   name: '',
-  description: '',
-  unit: 'nos',
+  part_no: '',
+  hsn: '',
+  stock_quantity: '0',
   default_price: '0',
+  description: '',
   is_active: true,
 }
 
@@ -27,11 +32,31 @@ interface MaterialsCatalogSectionProps {
   embedded?: boolean
 }
 
+function resolveMaterialFields(mat: Material) {
+  const meta = parseInvoiceItemMeta({
+    part_no: mat.part_no,
+    hsn: mat.hsn,
+    description: mat.description,
+  })
+  const stockQty = Number(mat.stock_quantity ?? 0)
+  const unitPrice = Number(mat.default_price ?? 0)
+  const totalAmount = Math.round(stockQty * unitPrice * 100) / 100
+  return {
+    partNo: meta.partNo,
+    hsn: meta.hsn,
+    notes: meta.notes,
+    stockQty: Number.isFinite(stockQty) ? stockQty : 0,
+    unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+    totalAmount: Number.isFinite(totalAmount) ? totalAmount : 0,
+  }
+}
+
 export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSectionProps) {
   const { showToast } = useToast()
 
   const [materials, setMaterials] = useState<Material[]>([])
   const [usedMaterialCounts, setUsedMaterialCounts] = useState<Map<string, number>>(new Map())
+  const [schemaMissingStockColumn, setSchemaMissingStockColumn] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -51,10 +76,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
     setLoadError(null)
 
     const [matRes, itemsRes] = await Promise.all([
-      supabase
-        .from('materials')
-        .select('id, name, description, unit, default_price, is_active')
-        .order('name', { ascending: true }),
+      supabase.from('materials').select('*').order('name', { ascending: true }),
       supabase.from('invoice_items').select('material_id').not('material_id', 'is', null),
     ])
 
@@ -65,7 +87,14 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
       return
     }
 
-    setMaterials((matRes.data ?? []) as Material[])
+    const loadedMaterials = (matRes.data ?? []) as Material[]
+    setMaterials(loadedMaterials)
+
+    // Detect if the `stock_quantity` migration has not yet been applied in Supabase
+    const missingStockCol =
+      loadedMaterials.length > 0 &&
+      loadedMaterials.every((m) => !Object.prototype.hasOwnProperty.call(m, 'stock_quantity'))
+    setSchemaMissingStockColumn(missingStockCol)
 
     const counts = new Map<string, number>()
     if (!itemsRes.error && itemsRes.data) {
@@ -82,13 +111,31 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
     void fetchMaterials()
   }, [fetchMaterials])
 
+  useEffect(() => {
+    function handleInventoryUpdated() {
+      void fetchMaterials()
+    }
+    window.addEventListener('yk:inventory-updated', handleInventoryUpdated)
+    return () => window.removeEventListener('yk:inventory-updated', handleInventoryUpdated)
+  }, [fetchMaterials])
+
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return materials
-    return materials.filter((m) =>
-      [m.name, m.description, m.unit].some((f) => f && f.toLowerCase().includes(q))
-    )
+    return materials.filter((m) => {
+      const f = resolveMaterialFields(m)
+      return [m.name, f.partNo, f.hsn, f.notes, m.description, m.unit].some(
+        (val) => val && val.toLowerCase().includes(q)
+      )
+    })
   }, [materials, search])
+
+  const liveFormTotalAmount = useMemo(() => {
+    const qty = Number(form.stock_quantity)
+    const price = Number(form.default_price)
+    if (Number.isNaN(qty) || qty < 0 || Number.isNaN(price) || price < 0) return 0
+    return Math.round(qty * price * 100) / 100
+  }, [form.stock_quantity, form.default_price])
 
   function handleOpenAdd() {
     setEditingMaterial(null)
@@ -98,12 +145,15 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
   }
 
   function handleOpenEdit(material: Material) {
+    const resolved = resolveMaterialFields(material)
     setEditingMaterial(material)
     setForm({
       name: material.name,
-      description: material.description ?? '',
-      unit: material.unit || 'nos',
-      default_price: String(material.default_price ?? 0),
+      part_no: resolved.partNo,
+      hsn: resolved.hsn,
+      stock_quantity: String(resolved.stockQty),
+      default_price: String(resolved.unitPrice),
+      description: resolved.notes,
       is_active: material.is_active,
     })
     setFormError(null)
@@ -116,36 +166,57 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
     setFormError(null)
 
     const name = form.name.trim()
-    const unit = form.unit.trim() || 'nos'
+    const stockQty = Number(form.stock_quantity)
     const price = Number(form.default_price)
 
     if (!name) {
-      setFormError('Material name is required.')
+      setFormError('Item Name is required.')
+      return
+    }
+    if (form.stock_quantity.trim() === '' || Number.isNaN(stockQty) || stockQty < 0) {
+      setFormError('Available Quantity (Inventory Stock) must be 0 or greater.')
       return
     }
     if (form.default_price.trim() === '' || Number.isNaN(price) || price < 0) {
-      setFormError('Default unit price must be 0 or greater.')
+      setFormError('Unit Price (INR) must be 0 or greater.')
       return
     }
 
-    const payload = {
+    const cleanPartNo = form.part_no.trim() || null
+    const cleanHsn = form.hsn.trim() || null
+    const cleanNotes = form.description.trim() || null
+
+    const fullPayload = {
       name,
-      description: form.description.trim() || null,
-      unit,
+      part_no: cleanPartNo,
+      hsn: cleanHsn,
+      stock_quantity: stockQty,
       default_price: price,
+      description: cleanNotes,
+      unit: editingMaterial?.unit || 'nos',
       is_active: form.is_active,
     }
 
     setSaving(true)
 
-    const { error } = editingMaterial
-      ? await supabase.from('materials').update(payload).eq('id', editingMaterial.id)
-      : await supabase.from('materials').insert(payload)
+    const res = editingMaterial
+      ? await supabase.from('materials').update(fullPayload).eq('id', editingMaterial.id)
+      : await supabase.from('materials').insert(fullPayload)
 
     setSaving(false)
 
-    if (error) {
-      setFormError(error.message || 'Failed to save material.')
+    if (res.error) {
+      if (
+        res.error.code === 'PGRST204' ||
+        /part_no|hsn|stock_quantity/i.test(res.error.message ?? '')
+      ) {
+        setSchemaMissingStockColumn(true)
+        setFormError(
+          'Database migration required: the `stock_quantity`, `part_no`, and `hsn` columns do not exist on `public.materials` yet. Please run `supabase/migrations/20261220_inventory_stock_and_approval_deduction.sql` in your Supabase SQL Editor, then retry.'
+        )
+        return
+      }
+      setFormError(res.error.message || 'Failed to save material.')
       return
     }
 
@@ -221,16 +292,16 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                 Materials &amp; Spare Parts Catalog
               </h3>
               <p className="text-xs text-slate-500">
-                Manage reusable spare parts and consumables available for quick selection on repair
-                invoices
+                Manage reusable spare parts, inventory stock quantities, and unit prices for repair
+                invoices and quotations.
               </p>
             </>
           ) : (
             <>
               <h2 className="text-xl font-semibold text-slate-900">Materials &amp; Spare Parts</h2>
               <p className="text-sm text-slate-600">
-                Manage reusable spare parts and consumables available for quick selection on repair
-                invoices.
+                Manage spare parts inventory stock, Part No., HSN, and unit prices. Stock is
+                deducted automatically upon final invoice or quotation approval.
               </p>
             </>
           )}
@@ -253,6 +324,24 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
           {formOpen && !editingMaterial ? 'Cancel' : '+ Add Material'}
         </button>
       </div>
+
+      {schemaMissingStockColumn && (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          <strong>Database Migration Required:</strong> The{' '}
+          <code className="font-mono">stock_quantity</code>,{' '}
+          <code className="font-mono">part_no</code>, and <code className="font-mono">hsn</code>{' '}
+          columns are not yet present on <code className="font-mono">public.materials</code> in
+          Supabase. Run{' '}
+          <code className="font-mono">
+            supabase/migrations/20261220_inventory_stock_and_approval_deduction.sql
+          </code>{' '}
+          in your Supabase SQL Editor so Available Stock, Total Amount, and approval-time stock
+          deduction persist properly.
+        </div>
+      )}
 
       {formOpen && (
         <form
@@ -287,7 +376,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-5">
               <label htmlFor="mat_name" className="block text-xs font-medium text-slate-700 mb-1">
-                Material Name <span className="text-red-600">*</span>
+                Item Name <span className="text-red-600">*</span>
               </label>
               <input
                 id="mat_name"
@@ -296,40 +385,85 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                 value={form.name}
                 onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                 disabled={saving}
-                placeholder="e.g. Fuel Filter Element"
+                placeholder="e.g. Air Filter"
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <label htmlFor="mat_unit" className="block text-xs font-medium text-slate-700 mb-1">
-                Unit
+            <div className="sm:col-span-4">
+              <label htmlFor="mat_part_no" className="block text-xs font-medium text-slate-700 mb-1">
+                Part No.
               </label>
               <input
-                id="mat_unit"
+                id="mat_part_no"
                 type="text"
-                value={form.unit}
-                onChange={(e) => setForm((p) => ({ ...p, unit: e.target.value }))}
+                value={form.part_no}
+                onChange={(e) => setForm((p) => ({ ...p, part_no: e.target.value }))}
                 disabled={saving}
-                placeholder="nos"
+                placeholder="e.g. 00611571H1"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="mat_hsn" className="block text-xs font-medium text-slate-700 mb-1">
+                HSN
+              </label>
+              <input
+                id="mat_hsn"
+                type="text"
+                value={form.hsn}
+                onChange={(e) => setForm((p) => ({ ...p, hsn: e.target.value }))}
+                disabled={saving}
+                placeholder="e.g. 84219900"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="mat_stock_qty" className="block text-xs font-medium text-slate-700 mb-1">
+                Available Quantity <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="mat_stock_qty"
+                type="number"
+                step="any"
+                min="0"
+                required
+                value={form.stock_quantity}
+                onChange={(e) => setForm((p) => ({ ...p, stock_quantity: e.target.value }))}
+                disabled={saving}
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
               />
             </div>
 
             <div className="sm:col-span-3">
               <label htmlFor="mat_price" className="block text-xs font-medium text-slate-700 mb-1">
-                Default Price (INR)
+                Unit Price (INR) <span className="text-red-600">*</span>
               </label>
               <input
                 id="mat_price"
                 type="number"
                 step="any"
                 min="0"
+                required
                 value={form.default_price}
                 onChange={(e) => setForm((p) => ({ ...p, default_price: e.target.value }))}
                 disabled={saving}
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
               />
+            </div>
+
+            <div className="sm:col-span-4">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Total Amount (Stock × Unit Price)
+              </label>
+              <div
+                data-testid="mat-form-total-amount"
+                className="w-full rounded-md border border-slate-200 bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900"
+              >
+                ₹ {formatINR(liveFormTotalAmount)}
+              </div>
             </div>
 
             <div className="sm:col-span-2 flex items-end pb-1.5">
@@ -347,7 +481,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
 
             <div className="sm:col-span-12">
               <label htmlFor="mat_desc" className="block text-xs font-medium text-slate-700 mb-1">
-                Description / Part No (Optional)
+                Item Description (Optional)
               </label>
               <input
                 id="mat_desc"
@@ -355,7 +489,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                 value={form.description}
                 onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                 disabled={saving}
-                placeholder="OEM part code or compatibility notes..."
+                placeholder="Additional specifications or generator compatibility notes..."
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
               />
             </div>
@@ -390,7 +524,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by material name, description, or unit..."
+            placeholder="Search by item name, Part No., HSN, or description..."
             className="w-full max-w-md rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
           />
         </div>
@@ -427,15 +561,19 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Material</th>
-                <th className="px-4 py-2.5">Unit</th>
-                <th className="px-4 py-2.5 text-right">Default Price</th>
+                <th className="px-4 py-2.5">Item Name</th>
+                <th className="px-4 py-2.5">Part No.</th>
+                <th className="px-4 py-2.5">HSN</th>
+                <th className="px-4 py-2.5 text-right">Available Stock</th>
+                <th className="px-4 py-2.5 text-right">Unit Price</th>
+                <th className="px-4 py-2.5 text-right">Total Amount</th>
                 <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filteredMaterials.map((mat) => {
+                const f = resolveMaterialFields(mat)
                 const usageCount = usedMaterialCounts.get(mat.id) ?? 0
                 const restrictedReason =
                   usageCount > 0
@@ -446,13 +584,33 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                   <tr key={mat.id} className="hover:bg-slate-50">
                     <td className="px-4 py-2.5">
                       <div className="font-medium text-slate-900">{mat.name}</div>
-                      {mat.description && (
-                        <div className="text-xs text-slate-500">{mat.description}</div>
-                      )}
+                      {f.notes && <div className="text-xs text-slate-500">{f.notes}</div>}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">{mat.unit}</td>
+                    <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                      {f.partNo || '—'}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                      {f.hsn || '—'}
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <span
+                        data-testid={`material-stock-${mat.id}`}
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${
+                          f.stockQty <= 0
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : f.stockQty <= 3
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-slate-100 text-slate-900 border border-slate-200'
+                        }`}
+                      >
+                        {f.stockQty}
+                      </span>
+                    </td>
                     <td className="px-4 py-2.5 text-right font-medium text-slate-900 whitespace-nowrap">
-                      ₹ {formatINR(mat.default_price)}
+                      ₹ {formatINR(f.unitPrice)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                      ₹ {formatINR(f.totalAmount)}
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">
                       <span
@@ -502,7 +660,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
         recordName={deleteTarget ? deleteTarget.name : 'Material'}
         recordDetails={
           deleteTarget
-            ? `${deleteTarget.name} (${deleteTarget.unit} · ₹ ${formatINR(deleteTarget.default_price)})`
+            ? `${deleteTarget.name} (Stock: ${deleteTarget.stock_quantity ?? 0} · ₹ ${formatINR(deleteTarget.default_price)})`
             : null
         }
         restrictedReason={deleteTargetRestriction}

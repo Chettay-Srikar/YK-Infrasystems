@@ -3,8 +3,17 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { formatINR } from '../../lib/currency'
+import { toInclusiveUnitPrice, toPreGstUnitPrice } from '../../lib/documentPricing'
+import { encodeInvoiceItemDescription, parseInvoiceItemMeta } from '../../lib/invoiceItemMeta'
+import { isInvoiceNoDuplicate, previewNextInvoiceNo } from '../../lib/invoiceNumber'
+import {
+  encodeInvoiceRemarksWithTerms,
+  parseInvoiceTermsAndRemarks,
+  resolveDefaultInvoiceTerms,
+} from '../../lib/invoiceTerms'
 import type {
   AmcContractView,
+  CompanySettings,
   Customer,
   Generator,
   GstType,
@@ -21,10 +30,17 @@ interface ItemDraft {
   key: string
   material_id: string
   name: string
+  part_no: string
+  hsn: string
   description: string
   quantity: string
   unit: string
   unit_price: string
+}
+
+interface TermDraft {
+  key: string
+  text: string
 }
 
 const FORM_STATUSES: InvoiceStatus[] = ['draft', 'submitted']
@@ -42,6 +58,8 @@ function createEmptyItem(): ItemDraft {
     key: crypto.randomUUID(),
     material_id: '',
     name: '',
+    part_no: '',
+    hsn: '',
     description: '',
     quantity: '1',
     unit: 'nos',
@@ -53,6 +71,9 @@ function formatInvoiceError(error: { code?: string; message?: string; details?: 
   const msg = (error.message ?? '').toLowerCase()
   if (msg.includes('approved invoices are immutable')) {
     return 'Approved invoices are frozen and cannot be modified.'
+  }
+  if (error.code === '23505' && `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase().includes('invoice_no')) {
+    return 'An invoice with this Invoice Number already exists. Please enter a unique Invoice Number.'
   }
   if (error.code === '23514') {
     if (msg.includes('quantity')) return 'Item quantity must be greater than 0.'
@@ -83,10 +104,12 @@ export function RepairInvoiceFormPage() {
   const [visits, setVisits] = useState<VisitView[]>([])
   const [materials, setMaterials] = useState<Material[]>([])
   const [existingInvoice, setExistingInvoice] = useState<RepairInvoice | null>(null)
+  const [nextInvoiceNoPreview, setNextInvoiceNoPreview] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   // Form state
+  const [invoiceNo, setInvoiceNo] = useState('')
   const [customerSearch, setCustomerSearch] = useState('')
   const [customerId, setCustomerId] = useState(preselectedCustomerId)
   const [generatorId, setGeneratorId] = useState('')
@@ -94,12 +117,13 @@ export function RepairInvoiceFormPage() {
   const [contractId, setContractId] = useState('')
   const [repairDescription, setRepairDescription] = useState('')
   const [technicianRemarks, setTechnicianRemarks] = useState('')
-  const [labourCharges, setLabourCharges] = useState('0')
   const [additionalCharges, setAdditionalCharges] = useState('0')
   const [gstType, setGstType] = useState<GstType>('intra_state')
   const [taxRate, setTaxRate] = useState('18')
   const [status, setStatus] = useState<InvoiceStatus>('draft')
   const [items, setItems] = useState<ItemDraft[]>([createEmptyItem()])
+  const [defaultTerms, setDefaultTerms] = useState<string[]>([])
+  const [terms, setTerms] = useState<TermDraft[]>([])
 
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -109,7 +133,7 @@ export function RepairInvoiceFormPage() {
     setLoading(true)
     setLoadError(null)
 
-    const [custRes, genRes, contractRes, visitRes, matRes] = await Promise.all([
+    const [custRes, genRes, contractRes, visitRes, matRes, companyRes] = await Promise.all([
       supabase
         .from('customers')
         .select(
@@ -124,9 +148,10 @@ export function RepairInvoiceFormPage() {
       supabase.from('v_visits').select('*').order('scheduled_date', { ascending: false }),
       supabase
         .from('materials')
-        .select('id, name, description, unit, default_price, is_active')
+        .select('*')
         .eq('is_active', true)
         .order('name', { ascending: true }),
+      supabase.from('company_settings').select('*').eq('id', 1).maybeSingle(),
     ])
 
     if (custRes.error || genRes.error || contractRes.error || visitRes.error) {
@@ -146,6 +171,9 @@ export function RepairInvoiceFormPage() {
     const loadedContracts = (contractRes.data ?? []) as AmcContractView[]
     const loadedVisits = (visitRes.data ?? []) as VisitView[]
     const loadedMaterials = (matRes.data ?? []) as Material[]
+    const loadedCompany = (companyRes.data as CompanySettings | null) ?? null
+    const resolvedDefaults = resolveDefaultInvoiceTerms(loadedCompany)
+    setDefaultTerms(resolvedDefaults)
 
     setCustomers(loadedCustomers)
     setGenerators(loadedGenerators)
@@ -173,50 +201,74 @@ export function RepairInvoiceFormPage() {
 
       const inv = invRes.data as RepairInvoice
       const invItems = (itemsRes.data ?? []) as InvoiceItem[]
+      const parsedTermsAndRemarks = parseInvoiceTermsAndRemarks(inv, loadedCompany)
 
       setExistingInvoice(inv)
+      setInvoiceNo(inv.invoice_no ?? '')
       setCustomerId(inv.customer_id)
       setGeneratorId(inv.generator_id ?? '')
       setVisitId(inv.visit_id ?? '')
       setContractId(inv.contract_id ?? '')
       setRepairDescription(inv.repair_description ?? '')
-      setTechnicianRemarks(inv.technician_remarks ?? '')
-      setLabourCharges(String(inv.labour_charges))
+      setTechnicianRemarks(parsedTermsAndRemarks.remarks)
+      setTerms(
+        parsedTermsAndRemarks.terms.map((text) => ({
+          key: crypto.randomUUID(),
+          text,
+        }))
+      )
       setAdditionalCharges(String(inv.additional_charges))
       setGstType(inv.gst_type)
       setTaxRate(String(inv.tax_rate))
       setStatus(inv.status === 'submitted' ? 'submitted' : 'draft')
       setItems(
         invItems.length > 0
-          ? invItems.map((it) => ({
-              key: it.id,
-              material_id: it.material_id ?? '',
-              name: it.name,
-              description: it.description ?? '',
-              quantity: String(it.quantity),
-              unit: it.unit,
-              unit_price: String(it.unit_price),
-            }))
+          ? invItems.map((it) => {
+              const meta = parseInvoiceItemMeta(it)
+              return {
+                key: it.id,
+                material_id: it.material_id ?? '',
+                name: it.name,
+                part_no: meta.partNo,
+                hsn: meta.hsn,
+                description: meta.notes,
+                quantity: String(it.quantity),
+                unit: it.unit || 'nos',
+                unit_price: String(toInclusiveUnitPrice(Number(it.unit_price), Number(inv.tax_rate))),
+              }
+            })
           : []
       )
-    } else if (preselectedVisitId) {
-      const targetVisit = loadedVisits.find((v) => v.id === preselectedVisitId)
-      if (targetVisit) {
-        const targetContract = loadedContracts.find((c) => c.id === targetVisit.contract_id)
-        if (targetContract) {
-          setCustomerId(targetContract.customer_id)
-          setGeneratorId(targetContract.generator_id)
-          setContractId(targetContract.id)
-          setVisitId(targetVisit.id)
-          const cust = loadedCustomers.find((c) => c.id === targetContract.customer_id)
-          if (cust) setGstType(inferGstType(cust.state))
+    } else {
+      const nextNo = await previewNextInvoiceNo()
+      setNextInvoiceNoPreview(nextNo)
+      setInvoiceNo(nextNo)
+      setTerms(
+        resolvedDefaults.map((text) => ({
+          key: crypto.randomUUID(),
+          text,
+        }))
+      )
+
+      if (preselectedVisitId) {
+        const targetVisit = loadedVisits.find((v) => v.id === preselectedVisitId)
+        if (targetVisit) {
+          const targetContract = loadedContracts.find((c) => c.id === targetVisit.contract_id)
+          if (targetContract) {
+            setCustomerId(targetContract.customer_id)
+            setGeneratorId(targetContract.generator_id)
+            setContractId(targetContract.id)
+            setVisitId(targetVisit.id)
+            const cust = loadedCustomers.find((c) => c.id === targetContract.customer_id)
+            if (cust) setGstType(inferGstType(cust.state))
+          }
         }
-      }
-    } else if (preselectedCustomerId) {
-      const cust = loadedCustomers.find((c) => c.id === preselectedCustomerId)
-      if (cust) {
-        setCustomerId(cust.id)
-        setGstType(inferGstType(cust.state))
+      } else if (preselectedCustomerId) {
+        const cust = loadedCustomers.find((c) => c.id === preselectedCustomerId)
+        if (cust) {
+          setCustomerId(cust.id)
+          setGstType(inferGstType(cust.state))
+        }
       }
     }
 
@@ -300,11 +352,18 @@ export function RepairInvoiceFormPage() {
       prev.map((it) => {
         if (it.key !== key) return it
         if (!mat) return { ...it, material_id: '' }
+        const meta = parseInvoiceItemMeta({
+          part_no: mat.part_no,
+          hsn: mat.hsn,
+          description: mat.description,
+        })
         return {
           ...it,
           material_id: mat.id,
           name: mat.name,
-          description: mat.description ?? '',
+          part_no: meta.partNo,
+          hsn: meta.hsn,
+          description: meta.notes,
           unit: mat.unit || 'nos',
           unit_price: String(mat.default_price),
         }
@@ -314,7 +373,7 @@ export function RepairInvoiceFormPage() {
 
   function handleUpdateItem(
     key: string,
-    field: 'name' | 'description' | 'quantity' | 'unit' | 'unit_price',
+    field: 'name' | 'part_no' | 'hsn' | 'description' | 'quantity' | 'unit_price',
     value: string
   ) {
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, [field]: value } : it)))
@@ -326,6 +385,18 @@ export function RepairInvoiceFormPage() {
 
   function handleRemoveItem(key: string) {
     setItems((prev) => prev.filter((it) => it.key !== key))
+  }
+
+  function handleAddTerm() {
+    setTerms((prev) => [...prev, { key: crypto.randomUUID(), text: '' }])
+  }
+
+  function handleUpdateTerm(key: string, text: string) {
+    setTerms((prev) => prev.map((t) => (t.key === key ? { ...t, text } : t)))
+  }
+
+  function handleRemoveTerm(key: string) {
+    setTerms((prev) => prev.filter((t) => t.key !== key))
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -350,16 +421,18 @@ export function RepairInvoiceFormPage() {
       return
     }
 
+    const trimmedInvoiceNo = invoiceNo.trim()
+    if (!trimmedInvoiceNo) {
+      setFormError('Invoice Number is required.')
+      return
+    }
+
     if (generatorId && !generators.some((g) => g.id === generatorId && g.customer_id === customerId)) {
       setFormError('Selected generator does not belong to the selected customer.')
       return
     }
 
-    const parsedLabour = Number(labourCharges)
-    if (labourCharges.trim() === '' || Number.isNaN(parsedLabour) || parsedLabour < 0) {
-      setFormError('Labour charges must be 0 or greater.')
-      return
-    }
+    const preservedLabour = isEditing && existingInvoice ? Number(existingInvoice.labour_charges ?? 0) : 0
 
     const parsedAdditional = Number(additionalCharges)
     if (additionalCharges.trim() === '' || Number.isNaN(parsedAdditional) || parsedAdditional < 0) {
@@ -402,37 +475,56 @@ export function RepairInvoiceFormPage() {
         return
       }
 
+      const preGstPrice = toPreGstUnitPrice(price, parsedTaxRate)
+
       preparedItems.push({
         material_id: it.material_id || null,
         name,
-        description: it.description.trim() || null,
+        description: encodeInvoiceItemDescription(it.part_no, it.hsn, it.description),
         quantity: qty,
         unit,
-        unit_price: price,
+        unit_price: preGstPrice,
       })
     }
 
-    if (preparedItems.length === 0 && parsedLabour === 0 && parsedAdditional === 0) {
-      setFormError('Add at least one line item or enter labour / additional charges.')
+    if (preparedItems.length === 0 && preservedLabour === 0 && parsedAdditional === 0) {
+      setFormError('Add at least one line item or enter additional charges.')
       return
     }
 
-    // Header payload — NEVER sends invoice_no, materials_total, subtotal, cgst, sgst, igst, total
+    setSubmitting(true)
+
+    const invoiceNoChanged = !isEditing || trimmedInvoiceNo !== (existingInvoice?.invoice_no ?? '').trim()
+    if (invoiceNoChanged) {
+      const duplicate = await isInvoiceNoDuplicate(trimmedInvoiceNo, isEditing ? id : undefined)
+      if (duplicate) {
+        setSubmitting(false)
+        setFormError(
+          `Invoice number "${trimmedInvoiceNo}" already exists. Please enter a unique invoice number.`
+        )
+        return
+      }
+    }
+
+    // Header payload — sends user-confirmed invoice_no; DB triggers compute materials_total, subtotal, cgst, sgst, igst, total
     const headerPayload = {
+      invoice_no: trimmedInvoiceNo,
       customer_id: customerId,
       generator_id: generatorId || null,
       visit_id: visitId || null,
       contract_id: contractId || null,
       repair_description: repairDescription.trim() || null,
-      technician_remarks: technicianRemarks.trim() || null,
-      labour_charges: parsedLabour,
+      technician_remarks: encodeInvoiceRemarksWithTerms(
+        technicianRemarks,
+        terms.map((t) => t.text),
+        defaultTerms
+      ),
+      labour_charges: preservedLabour,
       additional_charges: parsedAdditional,
       tax_rate: parsedTaxRate,
       gst_type: gstType,
       status,
     }
-
-    setSubmitting(true)
 
     if (isEditing && id) {
       const { error: updateHeaderError } = await supabase
@@ -587,14 +679,22 @@ export function RepairInvoiceFormPage() {
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h2 className="text-xl font-semibold text-slate-900">
             {isEditing
-              ? `Edit Repair Invoice ${existingInvoice?.invoice_no ?? '(Draft)'}`
+              ? `Edit Repair Invoice ${existingInvoice?.invoice_no ?? ''}`
               : 'Create Repair Invoice'}
           </h2>
+          {!isEditing && nextInvoiceNoPreview && (
+            <span
+              data-testid="next-invoice-no-preview"
+              className="rounded-md border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700"
+            >
+              Invoice No: {nextInvoiceNoPreview}
+            </span>
+          )}
           {existingInvoice && <StatusBadge status={existingInvoice.status} />}
         </div>
         <p className="text-sm text-slate-600">
-          Invoice number is assigned automatically upon approval. Line totals, subtotal, GST, and
-          grand total are computed by Supabase triggers.
+          Sequential financial-year invoice numbers (e.g. 001/26-27) are assigned automatically on
+          creation. Line totals, subtotal, GST, and grand total are computed by Supabase triggers.
         </p>
       </div>
 
@@ -768,45 +868,29 @@ export function RepairInvoiceFormPage() {
 
         {/* Repair Details, Charges & GST */}
         <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
-          <h3 className="text-base font-semibold text-slate-900">Repair Details, Charges & GST</h3>
+          <h3 className="text-base font-semibold text-slate-900">Invoice Details, Charges &amp; GST</h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="repair_description"
-                className="block text-sm font-medium text-slate-700 mb-1"
-              >
-                Repair Description
-              </label>
-              <textarea
-                id="repair_description"
-                rows={3}
-                value={repairDescription}
-                onChange={(e) => setRepairDescription(e.target.value)}
-                disabled={submitting}
-                placeholder="Summary of repair / breakdown issue and work carried out..."
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
-
             <div>
               <label
-                htmlFor="labour_charges"
+                htmlFor="invoice_no"
                 className="block text-sm font-medium text-slate-700 mb-1"
               >
-                Labour Charges (INR) <span className="text-red-600">*</span>
+                Invoice Number <span className="text-red-600">*</span>
               </label>
               <input
-                id="labour_charges"
-                type="number"
-                step="any"
-                min="0"
+                id="invoice_no"
+                type="text"
                 required
-                value={labourCharges}
-                onChange={(e) => setLabourCharges(e.target.value)}
+                value={invoiceNo}
+                onChange={(e) => setInvoiceNo(e.target.value)}
                 disabled={submitting}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+                placeholder="e.g. 001/26-27"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
               />
+              <p className="mt-1 text-xs text-slate-500">
+                Auto-populated with the next sequential number. You may edit it manually if needed.
+              </p>
             </div>
 
             <div>
@@ -826,6 +910,24 @@ export function RepairInvoiceFormPage() {
                 onChange={(e) => setAdditionalCharges(e.target.value)}
                 disabled={submitting}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="repair_description"
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Repair Description
+              </label>
+              <textarea
+                id="repair_description"
+                rows={3}
+                value={repairDescription}
+                onChange={(e) => setRepairDescription(e.target.value)}
+                disabled={submitting}
+                placeholder="Summary of repair / breakdown issue and work carried out..."
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
               />
             </div>
 
@@ -965,7 +1067,8 @@ export function RepairInvoiceFormPage() {
                         <option value="">Custom item (enter manually)</option>
                         {materials.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.name} ({m.unit} · ₹{formatINR(m.default_price)})
+                            {m.name} (Stock: {Number(m.stock_quantity ?? 0)} · ₹
+                            {formatINR(m.default_price)})
                           </option>
                         ))}
                       </select>
@@ -980,15 +1083,46 @@ export function RepairInvoiceFormPage() {
                       <input
                         type="text"
                         required
+                        aria-label={`Item ${idx + 1} Name`}
                         value={item.name}
                         onChange={(e) => handleUpdateItem(item.key, 'name', e.target.value)}
                         disabled={submitting}
-                        placeholder="e.g. Fuel Filter / AVR Module"
+                        placeholder="e.g. Air Filter / AVR Module"
                         className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Part No.
+                      </label>
+                      <input
+                        type="text"
+                        aria-label={`Item ${idx + 1} Part No.`}
+                        value={item.part_no}
+                        onChange={(e) => handleUpdateItem(item.key, 'part_no', e.target.value)}
+                        disabled={submitting}
+                        placeholder="e.g. 00611571H1"
+                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        HSN
+                      </label>
+                      <input
+                        type="text"
+                        aria-label={`Item ${idx + 1} HSN`}
+                        value={item.hsn}
+                        onChange={(e) => handleUpdateItem(item.key, 'hsn', e.target.value)}
+                        disabled={submitting}
+                        placeholder="e.g. 84212300"
+                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Qty <span className="text-red-600">*</span>
                       </label>
@@ -997,6 +1131,7 @@ export function RepairInvoiceFormPage() {
                         step="any"
                         min="0.01"
                         required
+                        aria-label={`Item ${idx + 1} Qty`}
                         value={item.quantity}
                         onChange={(e) => handleUpdateItem(item.key, 'quantity', e.target.value)}
                         disabled={submitting}
@@ -1004,22 +1139,7 @@ export function RepairInvoiceFormPage() {
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Unit <span className="text-red-600">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={item.unit}
-                        onChange={(e) => handleUpdateItem(item.key, 'unit', e.target.value)}
-                        disabled={submitting}
-                        placeholder="nos"
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-4">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Unit Price (INR) <span className="text-red-600">*</span>
                       </label>
@@ -1028,25 +1148,52 @@ export function RepairInvoiceFormPage() {
                         step="any"
                         min="0"
                         required
+                        aria-label={`Item ${idx + 1} Unit Price`}
                         value={item.unit_price}
                         onChange={(e) => handleUpdateItem(item.key, 'unit_price', e.target.value)}
                         disabled={submitting}
                         placeholder="0.00"
                         className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
                       />
+                      {item.unit_price.trim() !== '' &&
+                        !Number.isNaN(Number(item.unit_price)) &&
+                        Number(item.unit_price) >= 0 &&
+                        (() => {
+                          const preGst = toPreGstUnitPrice(
+                            Number(item.unit_price),
+                            Number(taxRate) || 0
+                          )
+                          const qtyVal = Number(item.quantity)
+                          const unitPriceVal = Number(item.unit_price)
+                          const totalAmountVal =
+                            !Number.isNaN(qtyVal) && qtyVal > 0
+                              ? Math.round(qtyVal * unitPriceVal * 100) / 100
+                              : 0
+                          const lineTotalVal =
+                            !Number.isNaN(qtyVal) && qtyVal > 0
+                              ? Math.round(qtyVal * preGst * 100) / 100
+                              : 0
+                          return (
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              Total Amount: ₹{formatINR(totalAmountVal)} · Amount (Before GST): ₹
+                              {formatINR(preGst)} · Total Value: ₹{formatINR(lineTotalVal)}
+                            </p>
+                          )
+                        })()}
                     </div>
 
-                    <div className="sm:col-span-12">
+                    <div className="sm:col-span-5">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Item Description (Optional)
                       </label>
                       <input
                         type="text"
+                        aria-label={`Item ${idx + 1} Description`}
                         value={item.description}
                         onChange={(e) => handleUpdateItem(item.key, 'description', e.target.value)}
                         disabled={submitting}
-                        placeholder="Part number, specification, or notes..."
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                        placeholder="Additional specification or notes..."
+                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1054,6 +1201,19 @@ export function RepairInvoiceFormPage() {
               ))}
             </div>
           )}
+
+          {/* Dynamic Bottom Add Item Button (always positioned after the last item) */}
+          <div className="flex justify-start pt-1">
+            <button
+              type="button"
+              data-testid="add-item-bottom-btn"
+              onClick={handleAddItem}
+              disabled={submitting}
+              className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              + Add Item
+            </button>
+          </div>
 
           <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
             Line totals, Materials Total, Subtotal, CGST / SGST or IGST, and Grand Total are
@@ -1091,6 +1251,74 @@ export function RepairInvoiceFormPage() {
               </dl>
             </div>
           )}
+        </section>
+
+        {/* Editable Terms & Conditions (per-invoice) */}
+        <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Terms &amp; Conditions</h3>
+              <p className="text-xs text-slate-500">
+                Customize terms for this specific invoice. Changes here only affect this invoice and
+                will not modify other invoices.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddTerm}
+              disabled={submitting}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              + Add Condition
+            </button>
+          </div>
+
+          {terms.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No terms configured for this invoice. Click &ldquo;+ Add Condition&rdquo; to add one.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {terms.map((term, idx) => (
+                <div key={term.key} className="flex items-start gap-2.5">
+                  <span className="pt-2 text-xs font-semibold text-slate-500 w-6 shrink-0 text-right">
+                    {idx + 1}.
+                  </span>
+                  <input
+                    type="text"
+                    aria-label={`Condition ${idx + 1}`}
+                    value={term.text}
+                    onChange={(e) => handleUpdateTerm(term.key, e.target.value)}
+                    disabled={submitting}
+                    placeholder="Enter term or condition..."
+                    className="flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Delete Condition ${idx + 1}`}
+                    onClick={() => handleRemoveTerm(term.key)}
+                    disabled={submitting}
+                    className="mt-1 inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer shrink-0"
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-start pt-1">
+            <button
+              type="button"
+              data-testid="add-condition-bottom-btn"
+              onClick={handleAddTerm}
+              disabled={submitting}
+              className="rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              + Add Condition
+            </button>
+          </div>
         </section>
 
         <div className="flex items-center justify-end gap-3">

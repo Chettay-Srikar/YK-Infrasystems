@@ -9,6 +9,8 @@ import type {
   QuotationItem,
 } from '../../types/database'
 import { QuotationPrintableView } from '../../components/QuotationPrintableView'
+import { NormalQuotationPrintableView } from '../../components/NormalQuotationPrintableView'
+import { getQuotationType } from '../../lib/normalQuotation'
 
 export function QuotationPrintPage() {
   const { id } = useParams<{ id: string }>()
@@ -65,11 +67,13 @@ export function QuotationPrintPage() {
         )
         .eq('id', q.customer_id)
         .maybeSingle(),
-      supabase
-        .from('generators')
-        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
-        .eq('id', q.generator_id)
-        .maybeSingle(),
+      q.generator_id
+        ? supabase
+            .from('generators')
+            .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+            .eq('id', q.generator_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       supabase.from('company_settings').select('*').eq('id', 1).maybeSingle(),
     ])
 
@@ -156,13 +160,23 @@ export function QuotationPrintPage() {
         </button>
       </div>
 
-      <QuotationPrintableView
-        quotation={quotation}
-        items={items}
-        customer={customer}
-        generator={generator}
-        company={company}
-      />
+      {getQuotationType(quotation) === 'normal' ? (
+        <NormalQuotationPrintableView
+          quotation={quotation}
+          items={items}
+          customer={customer}
+          generator={generator}
+          company={company}
+        />
+      ) : (
+        <QuotationPrintableView
+          quotation={quotation}
+          items={items}
+          customer={customer}
+          generator={generator}
+          company={company}
+        />
+      )}
     </div>
   )
 }

@@ -31,7 +31,6 @@ const ADMIN_SMOKE_ROUTES: { path: string; heading: RegExp }[] = [
   { path: `/admin/workers/${MOCK_WORKER_ID}`, heading: /E2E Field Technician/i },
   { path: '/admin/settings', heading: /Settings|Company Profile/i },
   { path: '/admin/notifications', heading: /Notifications/i },
-  { path: '/admin/audit-logs', heading: /Audit Logs/i },
 ]
 
 const WORKER_SMOKE_ROUTES: { path: string }[] = [
@@ -97,14 +96,14 @@ test.describe('Route Smoke, Navigation, Refresh & Recovery Tests (Mocked Safe En
     await expect(page.locator('main')).toContainText(/AMC-E2E-0001/i)
 
     // Navigate deeper, then back and forward
-    await page.goto('/admin/audit-logs')
-    await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible()
+    await page.goto('/admin/settings')
+    await expect(page.getByRole('heading', { name: /Settings|Company Profile/i }).first()).toBeVisible()
 
     await page.goBack()
     await expect(page).toHaveURL(new RegExp(`/admin/contracts/${MOCK_IDS.contractId}$`))
 
     await page.goForward()
-    await expect(page).toHaveURL(/\/admin\/audit-logs$/)
+    await expect(page).toHaveURL(/\/admin\/settings$/)
   })
 
   test('ErrorBoundary recovers cleanly when a lazy-loaded route module fails to fetch', async ({
@@ -112,10 +111,10 @@ test.describe('Route Smoke, Navigation, Refresh & Recovery Tests (Mocked Safe En
   }) => {
     await signInAs(page, 'admin')
 
-    // Simulate network failure on lazy AuditLogsPage module
-    await page.route('**/AuditLogsPage*', (route) => route.abort('failed'))
+    // Simulate network failure on lazy ReportsPage module
+    await page.route('**/ReportsPage*', (route) => route.abort('failed'))
 
-    await page.getByRole('link', { name: 'Audit Logs' }).click()
+    await page.getByRole('link', { name: 'Reports' }).click()
 
     const alert = page.getByRole('alert')
     await expect(alert).toBeVisible()

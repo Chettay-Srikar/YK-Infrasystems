@@ -15,6 +15,7 @@ import type {
 } from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
 import { TrashIcon } from '../../components/DeleteActionButton'
+import { isQuotationNoDuplicate, previewNextAmcQuotationNo } from '../../lib/normalQuotation'
 import { buildDefaultQuotationTerms } from '../../lib/ykQuotationDefaults'
 
 function addDays(yyyyMmDd: string, days: number): string {
@@ -99,6 +100,7 @@ export function QuotationFormPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
 
   // Form state
+  const [quotationNo, setQuotationNo] = useState('')
   const [customerSearch, setCustomerSearch] = useState('')
   const [customerId, setCustomerId] = useState(preselectedCustomerId)
   const [generatorId, setGeneratorId] = useState('')
@@ -176,8 +178,9 @@ export function QuotationFormPage() {
       const qItems = (itemsRes.data ?? []) as QuotationItem[]
 
       setExistingQuotation(q)
+      setQuotationNo(q.quotation_no ?? '')
       setCustomerId(q.customer_id)
-      setGeneratorId(q.generator_id)
+      setGeneratorId(q.generator_id ?? '')
       setQuoteDate(q.quote_date)
       setStartDate(q.start_date)
       setEndDate(q.end_date)
@@ -199,6 +202,8 @@ export function QuotationFormPage() {
           : [createEmptyItem()]
       )
     } else if (renewFromContractId) {
+      const nextNo = await previewNextAmcQuotationNo()
+      setQuotationNo(nextNo)
       const { data: srcData, error: srcError } = await supabase
         .from('v_contracts')
         .select('*')
@@ -266,6 +271,8 @@ export function QuotationFormPage() {
       }
     } else {
       setRenewSourceContract(null)
+      const nextNo = await previewNextAmcQuotationNo()
+      setQuotationNo(nextNo)
       // Prepopulate defaults for a new quotation
       const configuredDefaultTerms = settings?.default_terms
         ? termsToText(settings.default_terms)
@@ -363,6 +370,12 @@ export function QuotationFormPage() {
       return
     }
 
+    const trimmedQuotationNo = quotationNo.trim()
+    if (!trimmedQuotationNo) {
+      setFormError('Quotation Number is required.')
+      return
+    }
+
     if (!generatorId) {
       setFormError('Please select a generator for this customer.')
       return
@@ -426,8 +439,24 @@ export function QuotationFormPage() {
       })
     }
 
-    // Header payload — NEVER sends quotation_no, subtotal, cgst, sgst, igst, or total
+    setSubmitting(true)
+
+    const quotationNoChanged =
+      !isEditing || trimmedQuotationNo !== (existingQuotation?.quotation_no ?? '').trim()
+    if (quotationNoChanged) {
+      const duplicate = await isQuotationNoDuplicate(trimmedQuotationNo, isEditing ? id : undefined)
+      if (duplicate) {
+        setSubmitting(false)
+        setFormError(
+          `Quotation number "${trimmedQuotationNo}" already exists. Please enter a unique quotation number.`
+        )
+        return
+      }
+    }
+
+    // Header payload — sends user-confirmed quotation_no; DB triggers compute subtotal, cgst, sgst, igst, total
     const headerPayload = {
+      quotation_no: trimmedQuotationNo,
       customer_id: customerId,
       generator_id: generatorId,
       quote_date: quoteDate,
@@ -442,8 +471,6 @@ export function QuotationFormPage() {
       status,
       terms: textToTerms(termsText),
     }
-
-    setSubmitting(true)
 
     if (isEditing && id) {
       const { error: updateHeaderError } = await supabase
@@ -780,20 +807,21 @@ export function QuotationFormPage() {
           <h3 className="text-base font-semibold text-slate-900">Quotation & AMC Period Details</h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {isEditing && existingQuotation && (
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Quotation No
-                </label>
-                <input
-                  type="text"
-                  value={`${existingQuotation.quotation_no} (v${existingQuotation.version})`}
-                  readOnly
-                  disabled
-                  className="w-full rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-700 cursor-not-allowed"
-                />
-              </div>
-            )}
+            <div>
+              <label htmlFor="quotation_no" className="block text-sm font-medium text-slate-700 mb-1">
+                Quotation Number <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="quotation_no"
+                type="text"
+                required
+                value={quotationNo}
+                onChange={(e) => setQuotationNo(e.target.value)}
+                disabled={submitting}
+                placeholder="e.g. YK/AMC-001-26/27"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+              />
+            </div>
 
             <div>
               <label htmlFor="quote_date" className="block text-sm font-medium text-slate-700 mb-1">

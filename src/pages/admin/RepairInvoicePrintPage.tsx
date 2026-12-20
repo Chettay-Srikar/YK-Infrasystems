@@ -115,7 +115,7 @@ export function RepairInvoicePrintPage() {
   useEffect(() => {
     if (!invoice) return
     const previousTitle = document.title
-    const safeNo = (invoice.invoice_no || `Draft-${invoice.id.slice(0, 8)}`).replace(/[/\\]/g, '-')
+    const safeNo = (invoice.invoice_no || 'Invoice').replace(/[/\\]/g, '-')
     document.title = `Repair-Invoice-${safeNo}`
     return () => {
       document.title = previousTitle

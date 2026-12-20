@@ -357,10 +357,8 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
     await page.getByTestId('confirm-delete-modal').getByRole('button', { name: 'Delete' }).click()
     await expect(page.locator('main').getByText('Test Notification')).toHaveCount(0)
 
-    // Audit Logs: strictly read-only, zero Delete buttons
-    await page.goto('/admin/audit-logs')
-    await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Delete/i })).toHaveCount(0)
+    // Audit Logs removed from sidebar and redirects away from /admin/audit-logs
+    await expect(page.getByRole('link', { name: 'Audit Logs' })).toHaveCount(0)
   })
 
   test('visits, visit reports & invoice items support safe delete and protect completed historical records', async ({

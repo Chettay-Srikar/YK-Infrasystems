@@ -10,6 +10,8 @@ import type {
   Quotation,
   QuotationItem,
 } from '../../types/database'
+import { computeLineItemTotals } from '../../lib/documentPricing'
+import { getQuotationType, parseNormalQuotationSnapshot } from '../../lib/normalQuotation'
 import { StatusBadge } from '../../components/StatusBadge'
 import { RenewContractModal } from '../../components/amc/RenewContractModal'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
@@ -107,11 +109,13 @@ export function QuotationDetailPage() {
         )
         .eq('id', q.customer_id)
         .maybeSingle(),
-      supabase
-        .from('generators')
-        .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
-        .eq('id', q.generator_id)
-        .maybeSingle(),
+      q.generator_id
+        ? supabase
+            .from('generators')
+            .select('id, customer_id, manufacturer, model, kva, serial_number, installation_date')
+            .eq('id', q.generator_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       supabase
         .from('quotations')
         .select('*')
@@ -193,20 +197,28 @@ export function QuotationDetailPage() {
     setActionError(null)
     setActionSuccess(null)
 
-    const { error: updateError } = await supabase
-      .from('quotations')
-      .update({ status: 'approved' })
-      .eq('id', quotation.id)
+    const { data, error: rpcError } = await supabase.rpc('approve_quotation_with_stock', {
+      p_quotation_id: quotation.id,
+    })
 
     setApproving(false)
     setConfirmApproveOpen(false)
 
-    if (updateError) {
-      setActionError(updateError.message || 'Failed to approve quotation.')
+    if (rpcError) {
+      setActionError(rpcError.message || 'Failed to approve quotation.')
       return
     }
 
-    setActionSuccess('Quotation approved. It is now frozen and read-only.')
+    const result = (data as { already_approved?: boolean; deducted_count?: number } | null) ?? null
+    if (result?.already_approved) {
+      setActionSuccess('This quotation is already approved. No additional stock was deducted.')
+    } else if (result && (result.deducted_count ?? 0) > 0) {
+      setActionSuccess(
+        `Quotation approved! Inventory stock updated for ${result.deducted_count} linked ${result.deducted_count === 1 ? 'material' : 'materials'}. It is now frozen and read-only.`
+      )
+    } else {
+      setActionSuccess('Quotation approved. It is now frozen and read-only.')
+    }
     void fetchQuotation()
   }
 
@@ -223,6 +235,7 @@ export function QuotationDetailPage() {
       .from('quotations')
       .insert({
         quotation_no: quotation.quotation_no,
+        quotation_type: getQuotationType(quotation),
         version: nextVersion,
         parent_quotation_id: quotation.id,
         status: 'draft',
@@ -238,6 +251,7 @@ export function QuotationDetailPage() {
         tax_rate: quotation.tax_rate,
         gst_type: quotation.gst_type,
         terms: Array.isArray(quotation.terms) ? quotation.terms : [],
+        snapshot: quotation.snapshot ?? null,
       })
       .select('id')
       .single()
@@ -348,6 +362,9 @@ export function QuotationDetailPage() {
     ? quotation.terms.map((t) => String(t).trim()).filter((t) => t.length > 0)
     : []
   const halfTaxRate = Number(quotation.tax_rate) / 2
+  const quotationType = getQuotationType(quotation)
+  const normalSnap = quotationType === 'normal' ? parseNormalQuotationSnapshot(quotation) : null
+  const isNormalQuotation = quotationType === 'normal'
   const hasChildVersion = versions.some((v) => v.parent_quotation_id === quotation.id)
   const quotationDeleteRestriction =
     getQuotationDeleteRestriction(quotation) ||
@@ -368,6 +385,15 @@ export function QuotationDetailPage() {
               {quotation.quotation_no}{' '}
               <span className="text-base font-normal text-slate-500">v{quotation.version}</span>
             </h2>
+            {isNormalQuotation ? (
+              <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-[#2f6f5e]">
+                Normal
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                AMC
+              </span>
+            )}
             <StatusBadge status={quotation.status} />
           </div>
 
@@ -414,7 +440,7 @@ export function QuotationDetailPage() {
               </button>
             )}
 
-            {isApproved && !quotation.converted_contract_id && renewableContract && (
+            {!isNormalQuotation && isApproved && !quotation.converted_contract_id && renewableContract && (
               <button
                 type="button"
                 onClick={() => setRenewModalOpen(true)}
@@ -466,7 +492,7 @@ export function QuotationDetailPage() {
         </div>
       )}
 
-      {isApproved && !quotation.converted_contract_id && renewableContract && (
+      {!isNormalQuotation && isApproved && !quotation.converted_contract_id && renewableContract && (
         <div className="rounded-md border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <span>
             Ready to renew contract{' '}
@@ -529,22 +555,41 @@ export function QuotationDetailPage() {
             </dt>
             <dd className="mt-1 text-slate-900">{quotation.quote_date}</dd>
           </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Service Period
-            </dt>
-            <dd className="mt-1 text-slate-900">
-              {quotation.start_date} to {quotation.end_date}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Duration / Visits
-            </dt>
-            <dd className="mt-1 text-slate-900">
-              {quotation.duration_months} Months · {quotation.visits_count} Visits
-            </dd>
-          </div>
+          {isNormalQuotation ? (
+            <>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Valid Until
+                </dt>
+                <dd className="mt-1 text-slate-900">{normalSnap?.valid_until || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Payment Terms
+                </dt>
+                <dd className="mt-1 text-slate-900">{normalSnap?.payment_terms || '—'}</dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Service Period
+                </dt>
+                <dd className="mt-1 text-slate-900">
+                  {quotation.start_date} to {quotation.end_date}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Duration / Visits
+                </dt>
+                <dd className="mt-1 text-slate-900">
+                  {quotation.duration_months} Months · {quotation.visits_count} Visits
+                </dd>
+              </div>
+            </>
+          )}
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">GST Type</dt>
             <dd className="mt-1 text-slate-900">
@@ -657,59 +702,112 @@ export function QuotationDetailPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-3 w-16">S.No</th>
-                <th className="px-4 py-3">Description</th>
-                <th className="px-4 py-3 text-right w-40">Amount (INR)</th>
-                {!isApproved && <th className="px-4 py-3 text-right w-28">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {items.length === 0 ? (
+          {isNormalQuotation && normalSnap && normalSnap.items.length > 0 ? (
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <tr>
-                  <td colSpan={isApproved ? 3 : 4} className="px-4 py-6 text-center text-slate-500">
-                    No line items found.
-                  </td>
+                  <th className="px-4 py-3 w-14">S.No</th>
+                  <th className="px-4 py-3">Description</th>
+                  <th className="px-4 py-3">Part No.</th>
+                  <th className="px-4 py-3">HSN</th>
+                  <th className="px-4 py-3 text-right">Qty</th>
+                  <th className="px-4 py-3 text-right">Amount (Before GST)</th>
+                  <th className="px-4 py-3 text-right">Total Value</th>
+                  <th className="px-4 py-3 text-right">GST Rate</th>
+                  <th className="px-4 py-3 text-right">GST Amount</th>
                 </tr>
-              ) : (
-                items.map((item, idx) => {
-                  const itemRestriction =
-                    items.length <= 1
-                      ? 'A quotation must retain at least one line item. Edit this item or delete the quotation instead.'
-                      : null
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {normalSnap.items.map((it, idx) => {
+                  const calc = computeLineItemTotals(
+                    it.qty,
+                    it.amount_before_gst,
+                    Number(quotation.tax_rate ?? 0)
+                  )
                   return (
-                    <tr key={item.id}>
+                    <tr key={`nq-item-${idx}`}>
                       <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
-                      <td className="px-4 py-3 text-slate-900 whitespace-pre-wrap">
-                        {item.description}
+                      <td className="px-4 py-3 text-slate-900">
+                        <p className="font-medium">{it.name}</p>
+                        {it.description && (
+                          <p className="text-xs text-slate-600">{it.description}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{it.part_no || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700">{it.hsn || '—'}</td>
+                      <td className="px-4 py-3 text-right text-slate-800">{it.qty}</td>
+                      <td className="px-4 py-3 text-right text-slate-800 whitespace-nowrap">
+                        {formatINR(calc.amountBeforeGst)}
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
-                        {formatINR(item.amount)}
+                        {formatINR(calc.totalValue)}
                       </td>
-                      {!isApproved && (
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <DeleteActionButton
-                            recordLabel={`Line Item #${idx + 1}`}
-                            restrictedReason={itemRestriction}
-                            onClick={() => {
-                              setDeleteError(null)
-                              setPendingDelete({
-                                kind: 'item',
-                                item,
-                                restrictedReason: itemRestriction,
-                              })
-                            }}
-                          />
-                        </td>
-                      )}
+                      <td className="px-4 py-3 text-right text-slate-700 whitespace-nowrap">
+                        {quotation.tax_rate}%
+                      </td>
+                      <td className="px-4 py-3 text-right text-slate-800 whitespace-nowrap">
+                        {formatINR(calc.taxAmount)}
+                      </td>
                     </tr>
                   )
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 w-16">S.No</th>
+                  <th className="px-4 py-3">Description</th>
+                  <th className="px-4 py-3 text-right w-40">Amount (INR)</th>
+                  {!isApproved && <th className="px-4 py-3 text-right w-28">Actions</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {items.length === 0 ? (
+                  <tr>
+                    <td colSpan={isApproved ? 3 : 4} className="px-4 py-6 text-center text-slate-500">
+                      No line items found.
+                    </td>
+                  </tr>
+                ) : (
+                  items.map((item, idx) => {
+                    const itemRestriction =
+                      items.length <= 1
+                        ? 'A quotation must retain at least one line item. Edit this item or delete the quotation instead.'
+                        : null
+                    return (
+                      <tr key={item.id}>
+                        <td className="px-4 py-3 text-slate-600">{idx + 1}</td>
+                        <td className="px-4 py-3 text-slate-900 whitespace-pre-wrap">
+                          {item.description}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-slate-900 whitespace-nowrap">
+                          {formatINR(item.amount)}
+                        </td>
+                        {!isApproved && (
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <DeleteActionButton
+                              recordLabel={`Line Item #${idx + 1}`}
+                              restrictedReason={itemRestriction}
+                              onClick={() => {
+                                setDeleteError(null)
+                                setPendingDelete({
+                                  kind: 'item',
+                                  item,
+                                  restrictedReason: itemRestriction,
+                                })
+                              }}
+                            />
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
         <div className="border-t border-slate-200 bg-slate-50 px-6 py-4 flex justify-end">
