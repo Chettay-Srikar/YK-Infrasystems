@@ -867,6 +867,18 @@ export async function installSupabaseMock(
         updatedRows.push(next)
         return next
       })
+      if (tableName === 'visits') {
+        const todayYmd = new Date().toISOString().slice(0, 10)
+        tables.v_visits = (tables.v_visits ?? []).map((row) => {
+          if (!matchedIds.has(String(row.id ?? ''))) return row
+          const next = { ...row, ...patch }
+          const nextStatus = String(next.status ?? 'scheduled')
+          const sched = String(next.scheduled_date ?? '')
+          next.effective_status =
+            nextStatus !== 'completed' && sched && sched < todayYmd ? 'overdue' : nextStatus
+          return next
+        })
+      }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',

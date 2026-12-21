@@ -14,6 +14,12 @@ import type {
 import { StatusBadge } from '../../components/StatusBadge'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  AdminVisitStatusModal,
+  type AdminVisitStatusMode,
+} from '../../components/AdminVisitStatusModal'
+import { VisitStatusToggle } from '../../components/VisitStatusToggle'
+import { extractNotCompletedReason, isNotCompletedVisit } from '../../lib/adminVisitStatus'
 import { DgPmCheckSheetForm } from '../../components/DgPmCheckSheetForm'
 import { parseDgPmCheckSheet } from '../../lib/dgPmCheckSheet'
 import { formatIndianDate, formatTimestampIST } from '../../lib/date'
@@ -62,6 +68,7 @@ export function VisitDetailPage() {
   >(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [statusModalMode, setStatusModalMode] = useState<AdminVisitStatusMode | null>(null)
 
   const fetchVisitDetails = useCallback(async () => {
     if (!id) {
@@ -371,11 +378,25 @@ export function VisitDetailPage() {
           ← Back to Visits
         </Link>
         <div className="mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-semibold text-slate-900">{visitTitle}</h2>
-            <StatusBadge status={visit.effective_status} />
+            {isNotCompletedVisit(visit) ? (
+              <>
+                <StatusBadge status="not_completed" />
+                {visit.effective_status === 'overdue' && <StatusBadge status="overdue" />}
+              </>
+            ) : (
+              <StatusBadge status={visit.effective_status} />
+            )}
           </div>
-          <div className="self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <div className="inline-flex items-center rounded-md border border-slate-200 bg-white px-3 py-1.5">
+              <VisitStatusToggle
+                visit={visit}
+                onRequestComplete={() => setStatusModalMode('complete')}
+                onRequestNotCompleted={() => setStatusModalMode('not_completed')}
+              />
+            </div>
             <DeleteActionButton
               variant="button"
               label="Delete Visit"
@@ -408,8 +429,15 @@ export function VisitDetailPage() {
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Effective Status
             </dt>
-            <dd className="mt-1">
-              <StatusBadge status={visit.effective_status} />
+            <dd className="mt-1 flex flex-wrap items-center gap-1.5">
+              {isNotCompletedVisit(visit) ? (
+                <>
+                  <StatusBadge status="not_completed" />
+                  {visit.effective_status === 'overdue' && <StatusBadge status="overdue" />}
+                </>
+              ) : (
+                <StatusBadge status={visit.effective_status} />
+              )}
             </dd>
           </div>
           <div>
@@ -450,9 +478,19 @@ export function VisitDetailPage() {
           {visit.pending_reason && (
             <div className="sm:col-span-2 lg:col-span-4">
               <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Pending Reason
+                {isNotCompletedVisit(visit) ? 'Not Completed Reason' : 'Pending Reason'}
               </dt>
-              <dd className="mt-1 text-slate-900">{visit.pending_reason}</dd>
+              <dd className="mt-1 text-slate-900">
+                {extractNotCompletedReason(visit.pending_reason)}
+              </dd>
+            </div>
+          )}
+          {visit.status === 'completed' && report?.remarks && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Completion Remarks
+              </dt>
+              <dd className="mt-1 text-slate-900 whitespace-pre-wrap">{report.remarks}</dd>
             </div>
           )}
         </dl>
@@ -912,6 +950,21 @@ export function VisitDetailPage() {
           </div>
         )}
       </section>
+
+      <AdminVisitStatusModal
+        open={Boolean(statusModalMode)}
+        mode={statusModalMode ?? 'complete'}
+        visit={visit}
+        contractNo={contract?.contract_no ?? null}
+        customerName={customer?.name ?? null}
+        onCancel={() => setStatusModalMode(null)}
+        onUpdated={(message) => {
+          setStatusModalMode(null)
+          setAssignSuccess(message)
+          showToast(message, 'success')
+          void fetchVisitDetails()
+        }}
+      />
 
       <ConfirmDeleteModal
         open={Boolean(pendingDelete)}

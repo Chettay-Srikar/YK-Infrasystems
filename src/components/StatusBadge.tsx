@@ -10,12 +10,13 @@ const STATUS_STYLES: Record<string, string> = {
   renewed: 'bg-blue-50 text-blue-700 border-blue-200',
   cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
 
-  // Visit statuses (v_visits.effective_status)
+  // Visit statuses (v_visits.effective_status + admin not_completed indicator)
   scheduled: 'bg-slate-100 text-slate-700 border-slate-200',
   assigned: 'bg-blue-50 text-blue-700 border-blue-200',
   in_progress: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   pending: 'bg-amber-50 text-amber-800 border-amber-200',
+  not_completed: 'bg-orange-50 text-orange-800 border-orange-200',
   overdue: 'bg-red-50 text-red-700 border-red-200',
 
   // Quotation & Invoice statuses

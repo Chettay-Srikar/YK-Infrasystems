@@ -18,13 +18,12 @@ function resolveClientConfig(configuredUrl: string): { url: string; storageKey?:
     return { url: normalizedUrl }
   }
 
-  const host = window.location.hostname
-  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1'
   const matchesProxiedOrigin = normalizedUrl.toLowerCase() === PROXIED_SUPABASE_ORIGIN
 
-  // On deployed Vercel origins, route Supabase requests through the first-party `/supabase/*`
-  // rewrite so admins and field workers on ISPs blocking `*.supabase.co` DNS can sign in reliably.
-  if (import.meta.env.PROD && !isLocalHost && matchesProxiedOrigin) {
+  // Route Supabase requests through the first-party `/supabase/*` proxy (Vercel rewrite in
+  // production and Vite dev proxy on localhost) so admins and technicians on ISPs blocking
+  // `*.supabase.co` DNS can sign in reliably without changing browser/OS DNS settings.
+  if (matchesProxiedOrigin) {
     let storageKey: string | undefined
     try {
       const ref = new URL(normalizedUrl).hostname.split('.')[0]

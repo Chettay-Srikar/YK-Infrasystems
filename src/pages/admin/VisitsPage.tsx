@@ -17,6 +17,12 @@ import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import {
+  AdminVisitStatusModal,
+  type AdminVisitStatusMode,
+} from '../../components/AdminVisitStatusModal'
+import { VisitStatusToggle } from '../../components/VisitStatusToggle'
+import { extractNotCompletedReason, isNotCompletedVisit } from '../../lib/adminVisitStatus'
 import { deleteVisitSafely, getVisitDeleteRestriction } from '../../lib/safeDelete'
 import { useToast } from '../../context/ToastContext'
 import {
@@ -28,12 +34,13 @@ import {
 
 const PAGE_SIZE = 25
 
-const EFFECTIVE_VISIT_STATUSES: EffectiveVisitStatus[] = [
+const EFFECTIVE_VISIT_STATUSES: Array<EffectiveVisitStatus | 'not_completed'> = [
   'overdue',
   'scheduled',
   'assigned',
   'in_progress',
   'pending',
+  'not_completed',
   'completed',
 ]
 
@@ -54,6 +61,10 @@ export function VisitsPage() {
   const [deleteTarget, setDeleteTarget] = useState<EnrichedVisit | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [statusModal, setStatusModal] = useState<{
+    item: EnrichedVisit
+    mode: AdminVisitStatusMode
+  } | null>(null)
 
   // Filters synchronized with URL query params (for KPI card deep-linking & compatibility)
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '')
@@ -230,7 +241,11 @@ export function VisitsPage() {
     return enrichedVisits.filter((item) => {
       const { visit: v, contract, customer: cust, generator: gen, worker } = item
 
-      if (statusFilter && v.effective_status !== statusFilter) return false
+      if (statusFilter === 'not_completed') {
+        if (!isNotCompletedVisit(v)) return false
+      } else if (statusFilter && v.effective_status !== statusFilter) {
+        return false
+      }
       if (awaitingOnly && v.effective_status === 'completed') return false
       if (completedDate) {
         if (
@@ -985,27 +1000,55 @@ export function VisitsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <StatusBadge status={visit.effective_status} />
+                      {isNotCompletedVisit(visit) ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusBadge status="not_completed" />
+                            {visit.effective_status === 'overdue' && (
+                              <StatusBadge status="overdue" />
+                            )}
+                          </div>
+                          {extractNotCompletedReason(visit.pending_reason) && (
+                            <p
+                              className="text-xs text-slate-600 max-w-[180px] truncate"
+                              title={extractNotCompletedReason(visit.pending_reason)}
+                            >
+                              {extractNotCompletedReason(visit.pending_reason)}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <StatusBadge status={visit.effective_status} />
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-3">
-                      <Link
-                        to={`/admin/visits/${visit.id}`}
-                        className="text-slate-700 hover:text-slate-900 font-medium"
-                      >
-                        View
-                      </Link>
-                      <DeleteActionButton
-                        recordLabel={
-                          contract
-                            ? `${contract.contract_no} Visit #${visit.visit_no}`
-                            : `Visit #${visit.visit_no}`
-                        }
-                        restrictedReason={resolveVisitRestriction(item)}
-                        onClick={() => {
-                          setDeleteError(null)
-                          setDeleteTarget(item)
-                        }}
-                      />
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-3">
+                        <VisitStatusToggle
+                          visit={visit}
+                          onRequestComplete={() => setStatusModal({ item, mode: 'complete' })}
+                          onRequestNotCompleted={() =>
+                            setStatusModal({ item, mode: 'not_completed' })
+                          }
+                        />
+                        <Link
+                          to={`/admin/visits/${visit.id}`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          View
+                        </Link>
+                        <DeleteActionButton
+                          recordLabel={
+                            contract
+                              ? `${contract.contract_no} Visit #${visit.visit_no}`
+                              : `Visit #${visit.visit_no}`
+                          }
+                          restrictedReason={resolveVisitRestriction(item)}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setDeleteTarget(item)
+                          }}
+                        />
+                      </div>
                     </td>
                   </tr>
                 )
@@ -1087,6 +1130,25 @@ export function VisitsPage() {
           </div>
         </div>
       )}
+
+      <AdminVisitStatusModal
+        open={Boolean(statusModal)}
+        mode={statusModal?.mode ?? 'complete'}
+        visit={statusModal?.item.visit ?? null}
+        contractNo={statusModal?.item.contract?.contract_no ?? null}
+        customerName={statusModal?.item.customer?.name ?? null}
+        onCancel={() => setStatusModal(null)}
+        onUpdated={(message) => {
+          const updatedId = statusModal?.item.visit.id
+          const wasCompleted = statusModal?.mode === 'complete'
+          setStatusModal(null)
+          if (wasCompleted && updatedId) {
+            setSelectedIds((prev) => prev.filter((id) => id !== updatedId))
+          }
+          showToast(message, 'success')
+          void fetchData()
+        }}
+      />
 
       <ConfirmDeleteModal
         open={Boolean(deleteTarget)}
