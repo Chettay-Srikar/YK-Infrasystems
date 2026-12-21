@@ -88,7 +88,7 @@ export function VisitReportPrintPage() {
 
   return (
     <div className="space-y-4">
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
+      <div className="no-print mx-auto max-w-[210mm] flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
         <Link to={backTo} className="text-sm font-medium text-slate-700 hover:text-slate-900">
           ← Back to Visit Details
         </Link>

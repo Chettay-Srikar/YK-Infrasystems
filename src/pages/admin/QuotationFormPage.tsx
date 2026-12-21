@@ -612,7 +612,7 @@ export function QuotationFormPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="mx-auto space-y-6 max-w-4xl">
       <div>
         <Link
           to={isEditing && id ? `/admin/quotations/${id}` : '/admin/quotations'}

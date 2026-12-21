@@ -502,11 +502,13 @@ export function AdminLayout() {
         </header>
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 print:p-0">
-          <ErrorBoundary scope="route" resetKey={location.pathname}>
-            <Suspense fallback={<RouteLoader />}>
-              <Outlet />
-            </Suspense>
-          </ErrorBoundary>
+          <div className="mx-auto w-full max-w-7xl print:max-w-none">
+            <ErrorBoundary scope="route" resetKey={location.pathname}>
+              <Suspense fallback={<RouteLoader />}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
         </main>
       </div>
     </div>
