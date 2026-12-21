@@ -12,6 +12,7 @@ import { useNotifications } from '../context/NotificationContext'
 import { NotificationBell } from './NotificationBell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { RouteLoader } from './RouteLoader'
+import { YK_LOGO_PATH } from '../lib/branding'
 
 interface NavItemConfig {
   to: string
@@ -266,26 +267,29 @@ export function AdminLayout() {
     return (
       <>
         <div
-          className={`border-b border-slate-200 flex items-center ${
+          className={`border-b border-white/15 flex items-center ${
             expanded ? 'px-4 py-4 justify-between gap-2' : 'px-2 py-4 justify-center'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="h-9 w-9 rounded-md bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0 select-none"
-              aria-hidden="true"
-            >
-              YK
+            <div className="h-9 w-9 rounded-md bg-white p-0.5 flex items-center justify-center shrink-0 select-none">
+              <img
+                src={YK_LOGO_PATH}
+                alt="YK Infra Systems"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div
               className={`min-w-0 overflow-hidden transition-opacity duration-150 motion-reduce:transition-none ${
                 expanded ? 'opacity-100 w-auto' : 'opacity-0 w-0 pointer-events-none'
               }`}
             >
-              <h1 className="text-base font-semibold text-slate-900 whitespace-nowrap truncate">
+              <h1 className="text-base font-semibold text-white whitespace-nowrap truncate">
                 YK Infra Systems
               </h1>
-              <p className="text-xs text-slate-500 whitespace-nowrap truncate">AMC Admin Portal</p>
+              <p className="text-xs text-blue-100/80 whitespace-nowrap truncate">
+                AMC Admin Portal
+              </p>
             </div>
           </div>
 
@@ -294,7 +298,7 @@ export function AdminLayout() {
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close navigation menu"
-              className="lg:hidden rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+              className="lg:hidden rounded-md border border-white/25 px-2.5 py-1 text-xs font-medium text-blue-50 hover:bg-[#0345c4] cursor-pointer shrink-0"
             >
               Close
             </button>
@@ -322,8 +326,8 @@ export function AdminLayout() {
                     expanded ? 'px-3 justify-between gap-3' : 'px-0 justify-center'
                   } ${
                     isActive
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-white/20 text-white'
+                      : 'text-blue-100 hover:bg-[#0345c4] hover:text-white'
                   }`
                 }
               >
@@ -358,25 +362,25 @@ export function AdminLayout() {
           })}
         </nav>
 
-        <div className={`border-t border-slate-200 ${expanded ? 'p-4' : 'p-2.5'}`}>
+        <div className={`border-t border-white/15 ${expanded ? 'p-4' : 'p-2.5'}`}>
           {expanded ? (
             <>
               <div className="mb-3 flex items-center gap-2.5 min-w-0">
                 <div
-                  className="h-8 w-8 rounded-full bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center shrink-0"
+                  className="h-8 w-8 rounded-full bg-white/20 text-white text-xs font-semibold flex items-center justify-center shrink-0"
                   aria-hidden="true"
                 >
                   {avatarInitial}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
-                  <p className="text-xs text-slate-500 capitalize">{profile?.role}</p>
+                  <p className="text-sm font-medium text-white truncate">{displayName}</p>
+                  <p className="text-xs text-blue-100/80 capitalize">{profile?.role}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-white/25 bg-white/10 px-3 py-1.5 text-sm font-medium text-white hover:bg-[#0345c4] cursor-pointer"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -399,7 +403,7 @@ export function AdminLayout() {
             <div className="flex flex-col items-center gap-2">
               <div
                 title={`${displayName} (${profile?.role ?? 'admin'})`}
-                className="h-8 w-8 rounded-full bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center select-none"
+                className="h-8 w-8 rounded-full bg-white/20 text-white text-xs font-semibold flex items-center justify-center select-none"
                 aria-hidden="true"
               >
                 {avatarInitial}
@@ -409,7 +413,7 @@ export function AdminLayout() {
                 onClick={() => void signOut()}
                 aria-label="Sign Out"
                 title="Sign Out"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/25 bg-white/10 text-white hover:bg-[#0345c4] cursor-pointer"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -443,7 +447,7 @@ export function AdminLayout() {
         onMouseLeave={handleDesktopMouseLeave}
         onFocusCapture={handleDesktopFocusCapture}
         onBlurCapture={handleDesktopBlurCapture}
-        className={`no-print hidden lg:flex lg:sticky lg:top-0 lg:h-screen shrink-0 bg-white border-r border-slate-200 flex-col overflow-hidden transition-[width] duration-200 ease-in-out motion-reduce:transition-none ${
+        className={`no-print hidden lg:flex lg:sticky lg:top-0 lg:h-screen shrink-0 bg-[#02379F] border-r border-white/15 text-white flex-col overflow-hidden transition-[width] duration-200 ease-in-out motion-reduce:transition-none ${
           isDesktopExpanded ? 'w-64' : 'w-16'
         }`}
       >
@@ -461,7 +465,7 @@ export function AdminLayout() {
           />
           <aside
             data-testid="admin-mobile-sidebar"
-            className="relative z-10 w-64 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col h-full shadow-lg"
+            className="relative z-10 w-64 max-w-[85vw] bg-[#02379F] border-r border-white/15 text-white flex flex-col h-full shadow-lg"
           >
             {renderSidebarContent(true, true)}
           </aside>

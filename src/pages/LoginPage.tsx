@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { YK_LOGO_PATH } from '../lib/branding'
 
 export function LoginPage() {
   const { session, profile, loading, authError, clearAuthError, signIn } = useAuth()
@@ -47,7 +48,7 @@ export function LoginPage() {
       <div className="w-full max-w-md bg-white border border-slate-200/90 rounded-2xl px-6 py-8 sm:px-9 sm:py-10 shadow-lg shadow-slate-900/5">
         <div className="mb-7 flex flex-col items-center text-center">
           <img
-            src="/yk-infra-logo.svg"
+            src={YK_LOGO_PATH}
             alt="YK Infra Systems Logo"
             className="h-20 sm:h-24 w-auto object-contain select-none"
           />

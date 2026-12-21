@@ -199,7 +199,7 @@ test.describe('AMC & Normal Quotations Unified Module', () => {
     await page.getByRole('link', { name: /Preview \/ Print PDF/i }).click()
     const nqSheet = page.getByTestId('yk-normal-quotation-pdf-sheet')
     await expect(nqSheet).toBeVisible()
-    await expect(nqSheet.locator('img[src="/yk-infra-logo.svg"]')).toBeVisible()
+    await expect(nqSheet.locator('img[src="/yk-infra-logo.jpg"]')).toBeVisible()
     await expect(nqSheet).toContainText('QUOTATION')
     await expect(nqSheet).not.toContainText('Invoice No:')
     await expect(nqSheet).not.toContainText('Tax is payable on reverse charge')

@@ -101,7 +101,7 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
     await expect(sheet).toBeVisible()
 
     // 1. Verify local SVG logo loads with non-zero dimensions
-    const logo = sheet.locator('img[src="/yk-infra-logo.svg"]')
+    const logo = sheet.locator('img[src="/yk-infra-logo.jpg"]')
     await expect(logo).toBeVisible()
     const logoReady = await logo.evaluate(
       (img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0
@@ -407,7 +407,7 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
 
     const sheet = page.getByTestId('yk-quotation-pdf-sheet')
     await expect(sheet).toBeVisible()
-    await expect(sheet.locator('img[src="/yk-infra-logo.svg"]')).toBeVisible()
+    await expect(sheet.locator('img[src="/yk-infra-logo.jpg"]')).toBeVisible()
     await expect(sheet).toContainText('YK INFRA SYSTEMS')
     await expect(sheet).toContainText('New Test AMC for 20 KVA EICHER DG Set (12 Months)')
     await expect(sheet).toContainText('10,000.00')
@@ -447,7 +447,7 @@ test.describe('YK Infra Systems Official Quotation PDF Template', () => {
     await expect(sheet).toBeVisible()
     await expect(sheet).toContainText('YK/AMC-001-25/26')
     await expect(sheet).toContainText('Older Approved AMC for 20 KVA EICHER DG Set')
-    await expect(sheet.locator('img[src="/yk-infra-logo.svg"]')).toBeVisible()
+    await expect(sheet.locator('img[src="/yk-infra-logo.jpg"]')).toBeVisible()
 
     // 3. Open OLDER quotation from Customer Profile page via "PDF" button
     await page.goto(`/admin/customers/${SAMPLE_CUSTOMER_ID}`)

@@ -1,3 +1,5 @@
+import { YK_LOGO_PATH } from './branding'
+
 export const YK_COMPANY_DEFAULTS = {
   companyName: 'YK INFRA SYSTEMS',
   signatoryCompanyName: 'Y K INFRA SYSTEMS',
@@ -8,7 +10,7 @@ export const YK_COMPANY_DEFAULTS = {
   dealerLine:
     'Dealer for : M/s Mahindra Powerol, M/s Eicher (TMTL), M/s KOEL, M/s Kirloskar, M/s Cummins, M/s Greaves Cotton, M/s Ashok Leyland etc.',
   businessDesignation: 'Sales & Service',
-  logoPath: '/yk-infra-logo.svg',
+  logoPath: YK_LOGO_PATH,
   bank: {
     accountNo: '50200069821612',
     accountName: 'YK Infrasystems',

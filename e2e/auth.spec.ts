@@ -14,7 +14,7 @@ test.describe('Authentication & Session Flows (Mocked Safe Environment)', () => 
   test('redirects unauthenticated root and protected routes to /login', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveURL(/\/login$/)
-    const logo = page.locator('img[src="/yk-infra-logo.svg"]')
+    const logo = page.locator('img[src="/yk-infra-logo.jpg"]')
     await expect(logo).toBeVisible()
     const logoReady = await logo.evaluate(
       (img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0

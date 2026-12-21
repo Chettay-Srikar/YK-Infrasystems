@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+:root {
+  --yk-sidebar-bg: #02379f;
+  --yk-sidebar-hover: #0345c4;
+  --yk-sidebar-active: rgba(255, 255, 255, 0.2);
+  --yk-sidebar-border: rgba(255, 255, 255, 0.16);
+}
+
 @page {
   size: A4 portrait;
   margin: 10mm;

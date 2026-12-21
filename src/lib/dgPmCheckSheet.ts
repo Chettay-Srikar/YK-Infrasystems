@@ -1,4 +1,5 @@
 import type { AmcContractView, Customer, Generator, Profile, VisitView } from '../types/database'
+import { YK_LOGO_PATH } from './branding'
 
 export const DG_PM_FORMAT_VERSION = 'yk_dg_pm_v1' as const
 
@@ -14,7 +15,7 @@ export const DG_PM_COMPANY_HEADER = {
   sheetTitle: 'DG PREVENTIVE MAINTENANCE CHECK SHEET',
   formatNo: 'FORMAT NO. F/18CUST CARE/12C',
   revNo: 'REV NO. 02',
-  logoPath: '/yk-infra-logo.svg',
+  logoPath: YK_LOGO_PATH,
 } as const
 
 export interface DgPmItemExtraField {

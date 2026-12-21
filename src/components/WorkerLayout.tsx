@@ -5,6 +5,7 @@ import { useNotifications } from '../context/NotificationContext'
 import { NotificationBell } from './NotificationBell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { RouteLoader } from './RouteLoader'
+import { YK_LOGO_PATH } from '../lib/branding'
 
 const workerNavItems = [
   { to: '/worker', label: 'Dashboard', end: true },
@@ -19,13 +20,22 @@ export function WorkerLayout() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+      <header className="sticky top-0 z-30 bg-[#02379F] border-b border-white/15 text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-base font-semibold text-slate-900 truncate">YK Infra Systems</h1>
-            <p className="text-xs text-slate-500 truncate">
-              Worker Portal · {profile?.full_name || user?.email || 'Worker'}
-            </p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-md bg-white p-0.5 flex items-center justify-center shrink-0 select-none">
+              <img
+                src={YK_LOGO_PATH}
+                alt="YK Infra Systems"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold text-white truncate">YK Infra Systems</h1>
+              <p className="text-xs text-blue-100/80 truncate">
+                Worker Portal · {profile?.full_name || user?.email || 'Worker'}
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -38,8 +48,8 @@ export function WorkerLayout() {
                   className={({ isActive }) =>
                     `rounded-md px-3 py-2 text-sm font-medium ${
                       isActive
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-white/20 text-white'
+                        : 'text-blue-100 hover:bg-[#0345c4] hover:text-white'
                     }`
                   }
                 >
@@ -53,7 +63,7 @@ export function WorkerLayout() {
             <button
               type="button"
               onClick={() => void signOut()}
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="rounded-md border border-white/25 bg-white/10 px-3 py-2 text-sm font-medium text-white hover:bg-[#0345c4] cursor-pointer"
             >
               Logout
             </button>
@@ -72,7 +82,7 @@ export function WorkerLayout() {
       {/* Mobile bottom navigation for easy one-handed use on site */}
       <nav
         aria-label="Mobile worker navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-3"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-[#02379F] border-t border-white/15 grid grid-cols-3"
       >
         {workerNavItems.map((item) => (
           <NavLink
@@ -81,7 +91,7 @@ export function WorkerLayout() {
             end={item.end}
             className={({ isActive }) =>
               `py-3.5 text-center text-sm font-semibold ${
-                isActive ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-50'
+                isActive ? 'bg-white/20 text-white' : 'text-blue-100 hover:bg-[#0345c4] hover:text-white'
               }`
             }
           >

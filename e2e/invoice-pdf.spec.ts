@@ -146,7 +146,7 @@ test.describe('YK Infra Systems Official Invoice PDF Template', () => {
     await expect(sheet).toBeVisible()
 
     // Logo check
-    const logo = sheet.locator('img[src="/yk-infra-logo.svg"]')
+    const logo = sheet.locator('img[src="/yk-infra-logo.jpg"]')
     await expect(logo).toBeVisible()
     const logoReady = await logo.evaluate(
       (img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0

@@ -173,7 +173,7 @@ test.describe('YK Infra Systems DG Preventive Maintenance Check Sheet (Items 1â€
 
     const pdfSheet = page.getByTestId('yk-dg-pm-pdf-sheet')
     await expect(pdfSheet).toBeVisible()
-    await expect(pdfSheet.locator('img[src="/yk-infra-logo.svg"]')).toBeVisible()
+    await expect(pdfSheet.locator('img[src="/yk-infra-logo.jpg"]')).toBeVisible()
     await expect(pdfSheet).toContainText('YK INFRA SYSTEMS')
     await expect(pdfSheet).toContainText('GSTIN : 36DFKPP7441J1ZW')
     await expect(pdfSheet).toContainText('DG PREVENTIVE MAINTENANCE CHECK SHEET')
