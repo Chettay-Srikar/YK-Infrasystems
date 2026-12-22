@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { formatTimestampIST, getTodayIST } from '../../lib/date'
 import { amountToIndianWords, derivePaymentSummary, formatINR } from '../../lib/currency'
+import { emitInventoryUpdated } from '../../lib/inventoryAlerts'
 import { parseInvoiceItemMeta } from '../../lib/invoiceItemMeta'
 import { parseInvoiceTermsAndRemarks } from '../../lib/invoiceTerms'
 import type {
@@ -193,7 +194,7 @@ export function RepairInvoiceDetailPage() {
     if (result?.already_approved) {
       setActionSuccess('This repair invoice is already approved. No additional stock was deducted.')
     } else if (result && (result.deducted_count ?? 0) > 0) {
-      window.dispatchEvent(new CustomEvent('yk:inventory-updated'))
+      emitInventoryUpdated()
       setActionSuccess(
         `Repair invoice approved! Inventory stock updated for ${result.deducted_count} linked ${result.deducted_count === 1 ? 'material' : 'materials'} and the invoice is now frozen.`
       )

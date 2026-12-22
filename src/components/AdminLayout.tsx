@@ -82,8 +82,22 @@ const navItems: NavItemConfig[] = [
     ),
   },
   {
+    to: '/admin/non-amc-visits',
+    label: 'Non-AMC Visits',
+    end: false,
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
+        />
+      </svg>
+    ),
+  },
+  {
     to: '/admin/visits',
-    label: 'Visits',
+    label: 'AMC Visits',
     end: false,
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
@@ -100,16 +114,6 @@ const navItems: NavItemConfig[] = [
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z" />
         <path strokeLinecap="round" strokeLinejoin="round" d="M14 2v6h6M8 13h8M8 17h5" />
-      </svg>
-    ),
-  },
-  {
-    to: '/admin/workers',
-    label: 'Workers',
-    end: false,
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />
       </svg>
     ),
   },
@@ -157,6 +161,16 @@ const navItems: NavItemConfig[] = [
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v18h18M7 16v-5m5 5V7m5 9v-3" />
+      </svg>
+    ),
+  },
+  {
+    to: '/admin/workers',
+    label: 'Workers',
+    end: false,
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />
       </svg>
     ),
   },
@@ -307,7 +321,7 @@ export function AdminLayout() {
 
         <nav
           aria-label={isMobileDrawer ? 'Mobile admin navigation' : 'Admin navigation'}
-          className="flex-1 px-2.5 py-4 space-y-1 overflow-y-auto overflow-x-hidden"
+          className="sidebar-scroll-hidden flex-1 px-2.5 py-4 space-y-1 overflow-y-auto overflow-x-hidden"
         >
           {navItems.map((item) => {
             const hasBadge = item.to === '/admin/notifications' && unreadCount > 0
@@ -439,7 +453,7 @@ export function AdminLayout() {
 
   return (
     <div className="min-h-screen flex bg-slate-50 print:block print:bg-white">
-      {/* Desktop Auto-Hide / Hover Sidebar */}
+      {/* Desktop Auto-Hide / Hover Sidebar (overlays smoothly without shifting main content) */}
       <aside
         data-testid="admin-desktop-sidebar"
         data-expanded={isDesktopExpanded ? 'true' : 'false'}
@@ -447,8 +461,8 @@ export function AdminLayout() {
         onMouseLeave={handleDesktopMouseLeave}
         onFocusCapture={handleDesktopFocusCapture}
         onBlurCapture={handleDesktopBlurCapture}
-        className={`no-print hidden lg:flex lg:sticky lg:top-0 lg:h-screen shrink-0 bg-[#02379F] border-r border-white/15 text-white flex-col overflow-hidden transition-[width] duration-200 ease-in-out motion-reduce:transition-none ${
-          isDesktopExpanded ? 'w-64' : 'w-16'
+        className={`no-print hidden lg:flex lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 shrink-0 bg-[#02379F] border-r border-white/15 text-white flex-col overflow-hidden transition-[width,box-shadow] duration-200 ease-in-out motion-reduce:transition-none ${
+          isDesktopExpanded ? 'w-64 shadow-xl' : 'w-16'
         }`}
       >
         {renderSidebarContent(isDesktopExpanded, false)}
@@ -472,7 +486,7 @@ export function AdminLayout() {
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col transition-all duration-200 ease-in-out motion-reduce:transition-none">
+      <div className="flex-1 min-w-0 flex flex-col lg:pl-16 print:pl-0">
         <header className="no-print bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button

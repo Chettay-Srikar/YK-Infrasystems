@@ -5,6 +5,7 @@ import type { AmcContractView, Customer, Profile, VisitView } from '../../types/
 import { StatusBadge } from '../../components/StatusBadge'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { EditWorkerModal } from '../../components/EditWorkerModal'
 import { formatTimestampIST } from '../../lib/date'
 
 export function WorkerDetailPage() {
@@ -18,6 +19,7 @@ export function WorkerDetailPage() {
   const [error, setError] = useState<string | null>(null)
 
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   const [restrictedDeleteOpen, setRestrictedDeleteOpen] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -183,6 +185,17 @@ export function WorkerDetailPage() {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null)
+                setActionSuccess(null)
+                setEditOpen(true)
+              }}
+              className="rounded-md border border-[#02379F] bg-blue-50 px-4 py-2 text-sm font-medium text-[#02379F] hover:bg-blue-100 cursor-pointer"
+            >
+              Edit Profile
+            </button>
             {worker.is_active ? (
               <button
                 type="button"
@@ -366,6 +379,17 @@ export function WorkerDetailPage() {
           </div>
         </div>
       )}
+
+      <EditWorkerModal
+        worker={editOpen ? worker : null}
+        onClose={() => setEditOpen(false)}
+        onSaved={(updated) => {
+          setEditOpen(false)
+          setWorker(updated)
+          setActionSuccess(`Worker profile updated to "${updated.full_name || 'Worker'}".`)
+          void fetchData()
+        }}
+      />
 
       <ConfirmDeleteModal
         open={restrictedDeleteOpen}

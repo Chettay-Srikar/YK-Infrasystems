@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { addDaysYmd, daysSinceDate, formatIndianDate } from '../../lib/date'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import { StatusBadge } from '../StatusBadge'
 import { formatGeneratorLabel, type EnrichedVisit } from './operationsTypes'
 
@@ -277,7 +278,7 @@ export function PriorityDelayPanel({
                           to={`/admin/workers/${worker.id}`}
                           className="hover:underline text-slate-800"
                         >
-                          {worker.full_name || worker.phone || 'Worker'}
+                          {formatWorkerDisplayName(worker, 'Worker')}
                         </Link>
                       ) : (
                         <span className="text-amber-700 font-medium">Unassigned</span>

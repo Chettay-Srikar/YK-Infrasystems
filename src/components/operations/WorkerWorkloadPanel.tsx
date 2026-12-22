@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { Profile, VisitView } from '../../types/database'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 
 interface WorkerWorkloadPanelProps {
   activeWorkers: Profile[]
@@ -119,7 +120,7 @@ export function WorkerWorkloadPanel({
                     to={`/admin/workers/${row.worker.id}`}
                     className="font-medium text-slate-900 hover:underline"
                   >
-                    {row.worker.full_name || 'Unnamed Technician'}
+                    {formatWorkerDisplayName(row.worker, 'Unnamed Technician')}
                   </Link>
                   {row.worker.phone && (
                     <div className="text-xs text-slate-500">{row.worker.phone}</div>

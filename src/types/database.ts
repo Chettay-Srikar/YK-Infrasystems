@@ -253,3 +253,56 @@ export interface NotificationRecord {
   is_read: boolean
   created_at: string
 }
+
+export type NonAmcVisitPriority = 'urgent' | 'high' | 'normal'
+
+export type NonAmcVisitType =
+  | 'emergency_breakdown'
+  | 'generator_inspection'
+  | 'repair_visit'
+  | 'other'
+
+export type NonAmcVisitStatus =
+  | 'scheduled'
+  | 'assigned'
+  | 'in_progress'
+  | 'report_submitted'
+  | 'under_admin_review'
+  | 'completed'
+  | 'cancelled'
+
+export interface NonAmcVisit {
+  id: string
+  visit_code: string
+  customer_id: string
+  generator_id: string | null
+  assigned_worker_id: string | null
+  complaint_description: string
+  site_address: string | null
+  scheduled_date: string
+  scheduled_time: string | null
+  priority: NonAmcVisitPriority
+  visit_type: NonAmcVisitType
+  status: NonAmcVisitStatus
+  quotation_id: string | null
+  invoice_id: string | null
+  admin_remarks: string | null
+  started_at: string | null
+  completed_at: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface NonAmcVisitReport {
+  id: string
+  non_amc_visit_id: string
+  fsr_no: string
+  worker_id: string
+  remarks: string | null
+  activities: unknown
+  photo_paths: string[]
+  customer_ack_name: string | null
+  customer_signature_path: string | null
+  submitted_at: string
+}

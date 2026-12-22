@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { formatWorkerDisplayName, subscribeNonAmcVisitsUpdated } from '../../lib/nonAmcVisits'
 import { addDaysYmd, getTodayIST, toISTDateString } from '../../lib/date'
 import type {
   AmcContractView,
@@ -132,6 +133,12 @@ export function ServiceOperationsPage() {
 
   useEffect(() => {
     void fetchData()
+  }, [fetchData])
+
+  useEffect(() => {
+    return subscribeNonAmcVisitsUpdated(() => {
+      void fetchData()
+    })
   }, [fetchData])
 
   const activeWorkers = useMemo(() => workers.filter((w) => w.is_active), [workers])
@@ -521,7 +528,7 @@ export function ServiceOperationsPage() {
                 <option value="__unassigned__">Unassigned</option>
                 {workers.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.full_name || w.phone || w.id}
+                    {formatWorkerDisplayName(w)}
                     {!w.is_active ? ' (Inactive)' : ''}
                   </option>
                 ))}

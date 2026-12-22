@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { formatINR } from '../lib/currency'
+import {
+  emitInventoryUpdated,
+  getStockStatusInfo,
+  subscribeInventoryUpdated,
+} from '../lib/inventoryAlerts'
 import { parseInvoiceItemMeta } from '../lib/invoiceItemMeta'
 import { deleteMaterialSafely } from '../lib/safeDelete'
 import { useToast } from '../context/ToastContext'
@@ -112,11 +117,9 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
   }, [fetchMaterials])
 
   useEffect(() => {
-    function handleInventoryUpdated() {
+    return subscribeInventoryUpdated(() => {
       void fetchMaterials()
-    }
-    window.addEventListener('yk:inventory-updated', handleInventoryUpdated)
-    return () => window.removeEventListener('yk:inventory-updated', handleInventoryUpdated)
+    })
   }, [fetchMaterials])
 
   const filteredMaterials = useMemo(() => {
@@ -226,6 +229,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
     )
     setFormOpen(false)
     setEditingMaterial(null)
+    emitInventoryUpdated()
     void fetchMaterials()
   }
 
@@ -245,6 +249,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
       `Material "${material.name}" ${nextActive ? 'activated' : 'deactivated'}.`,
       'success'
     )
+    emitInventoryUpdated()
     void fetchMaterials()
   }
 
@@ -266,6 +271,7 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
 
     setDeleteTarget(null)
     showToast(result.message, 'success')
+    emitInventoryUpdated()
     void fetchMaterials()
   }
 
@@ -568,12 +574,14 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                 <th className="px-4 py-2.5 text-right">Unit Price</th>
                 <th className="px-4 py-2.5 text-right">Total Amount</th>
                 <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">Indicator</th>
                 <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filteredMaterials.map((mat) => {
                 const f = resolveMaterialFields(mat)
+                const stockStatus = getStockStatusInfo(f.stockQty)
                 const usageCount = usedMaterialCounts.get(mat.id) ?? 0
                 const restrictedReason =
                   usageCount > 0
@@ -595,13 +603,8 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
                       <span
                         data-testid={`material-stock-${mat.id}`}
-                        className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${
-                          f.stockQty <= 0
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : f.stockQty <= 3
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : 'bg-slate-100 text-slate-900 border border-slate-200'
-                        }`}
+                        title={stockStatus.tooltip}
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${stockStatus.stockBadgeClass}`}
                       >
                         {f.stockQty}
                       </span>
@@ -621,6 +624,20 @@ export function MaterialsCatalogSection({ embedded = false }: MaterialsCatalogSe
                         }`}
                       >
                         {mat.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <span
+                        data-testid={`material-indicator-${mat.id}`}
+                        data-stock-level={stockStatus.level}
+                        title={stockStatus.tooltip}
+                        className={`inline-flex items-center gap-2 text-xs font-semibold ${stockStatus.textClass}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block h-2.5 w-2.5 rounded-full shrink-0 ${stockStatus.dotClass}`}
+                        />
+                        <span>{stockStatus.colorLabel}</span>
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-3">

@@ -37,6 +37,19 @@ const VisitDetailPage = lazy(() =>
 const VisitReportPrintPage = lazy(() =>
   import('./pages/admin/VisitReportPrintPage').then((m) => ({ default: m.VisitReportPrintPage }))
 )
+const NonAmcVisitsPage = lazy(() =>
+  import('./pages/admin/NonAmcVisitsPage').then((m) => ({ default: m.NonAmcVisitsPage }))
+)
+const NonAmcVisitDetailPage = lazy(() =>
+  import('./pages/admin/NonAmcVisitDetailPage').then((m) => ({
+    default: m.NonAmcVisitDetailPage,
+  }))
+)
+const NonAmcVisitReportPrintPage = lazy(() =>
+  import('./pages/admin/NonAmcVisitReportPrintPage').then((m) => ({
+    default: m.NonAmcVisitReportPrintPage,
+  }))
+)
 const ServiceOperationsPage = lazy(() =>
   import('./pages/admin/ServiceOperationsPage').then((m) => ({ default: m.ServiceOperationsPage }))
 )
@@ -113,6 +126,11 @@ const WorkerVisitsPage = lazy(() =>
 const WorkerVisitDetailPage = lazy(() =>
   import('./pages/worker/WorkerVisitDetailPage').then((m) => ({ default: m.WorkerVisitDetailPage }))
 )
+const WorkerNonAmcVisitDetailPage = lazy(() =>
+  import('./pages/worker/WorkerNonAmcVisitDetailPage').then((m) => ({
+    default: m.WorkerNonAmcVisitDetailPage,
+  }))
+)
 
 function RootRedirect() {
   const { session, profile, loading } = useAuth()
@@ -154,6 +172,9 @@ export default function App() {
                   <Route path="visits" element={<VisitsPage />} />
                   <Route path="visits/:id" element={<VisitDetailPage />} />
                   <Route path="visits/:id/pdf" element={<VisitReportPrintPage />} />
+                  <Route path="non-amc-visits" element={<NonAmcVisitsPage />} />
+                  <Route path="non-amc-visits/:id" element={<NonAmcVisitDetailPage />} />
+                  <Route path="non-amc-visits/:id/pdf" element={<NonAmcVisitReportPrintPage />} />
                   <Route path="service-operations" element={<ServiceOperationsPage />} />
                   <Route
                     path="service-operations/dispatch-print"
@@ -191,6 +212,8 @@ export default function App() {
                   <Route path="visits" element={<WorkerVisitsPage />} />
                   <Route path="visits/:id" element={<WorkerVisitDetailPage />} />
                   <Route path="visits/:id/pdf" element={<VisitReportPrintPage />} />
+                  <Route path="non-amc-visits/:id" element={<WorkerNonAmcVisitDetailPage />} />
+                  <Route path="non-amc-visits/:id/pdf" element={<NonAmcVisitReportPrintPage />} />
                   <Route path="notifications" element={<NotificationsPage />} />
                   <Route path="*" element={<Navigate to="/worker" replace />} />
                 </Route>

@@ -1,10 +1,38 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
-import { useNotifications } from '../../context/NotificationContext'
 import { supabase } from '../../lib/supabase'
 import { derivePaymentSummary, formatINR } from '../../lib/currency'
-import { getCurrentMonthIST } from '../../lib/date'
+import { formatIndianDate, getCurrentMonthIST } from '../../lib/date'
+import {
+  formatTimePending,
+  formatWorkerDisplayName,
+  isActiveNonAmcVisit,
+  sortNonAmcVisitsByUrgency,
+  subscribeNonAmcVisitsUpdated,
+} from '../../lib/nonAmcVisits'
+import {
+  isLowStockMaterial,
+  subscribeInventoryUpdated,
+} from '../../lib/inventoryAlerts'
+import { formatGeneratorLabel } from '../../components/operations/operationsTypes'
+import { StatusBadge } from '../../components/StatusBadge'
+import type {
+  Customer,
+  Generator,
+  Material,
+  NonAmcVisit,
+  NonAmcVisitReport,
+  Profile,
+} from '../../types/database'
+
+interface UrgentNonAmcItem {
+  visit: NonAmcVisit
+  customerName: string
+  generatorLabel: string
+  workerName: string | null
+  report: NonAmcVisitReport | null
+}
 
 interface DashboardMetrics {
   totalContracts: number
@@ -21,22 +49,54 @@ interface DashboardMetrics {
 
 export function DashboardPage() {
   const { profile, user, loading: authLoading } = useAuth()
-  const { unreadCount } = useNotifications()
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null)
+  const [urgentNonAmcVisits, setUrgentNonAmcVisits] = useState<UrgentNonAmcItem[]>([])
+  const [lowStockMaterials, setLowStockMaterials] = useState<
+    Pick<Material, 'id' | 'name' | 'part_no' | 'stock_quantity' | 'is_active'>[]
+  >([])
+  const [nonAmcError, setNonAmcError] = useState<string | null>(null)
   const [loadingMetrics, setLoadingMetrics] = useState(true)
   const [metricsError, setMetricsError] = useState<string | null>(null)
 
   const fetchMetrics = useCallback(async () => {
+    if (authLoading || !user?.id) return
     setLoadingMetrics(true)
     setMetricsError(null)
+    setNonAmcError(null)
 
     const currentMonthIST = getCurrentMonthIST()
 
-    const [contractsRes, visitsRes, paymentsRes, invoicesRes] = await Promise.all([
+    const [
+      contractsRes,
+      visitsRes,
+      paymentsRes,
+      invoicesRes,
+      nonAmcRes,
+      nonAmcReportsRes,
+      customersRes,
+      generatorsRes,
+      workersRes,
+      materialsRes,
+    ] = await Promise.all([
       supabase.from('v_contracts').select('effective_status'),
       supabase.from('v_visits').select('effective_status'),
       supabase.from('payments').select('invoice_id, amount, paid_on'),
       supabase.from('repair_invoices').select('id, total').eq('status', 'approved'),
+      supabase
+        .from('non_amc_visits')
+        .select('*')
+        .order('scheduled_date', { ascending: true })
+        .order('created_at', { ascending: false }),
+      supabase.from('non_amc_visit_reports').select('*'),
+      supabase.from('customers').select('id, name'),
+      supabase.from('generators').select('id, manufacturer, model, kva, serial_number'),
+      supabase.from('profiles').select('id, full_name, phone').eq('role', 'worker'),
+      supabase
+        .from('materials')
+        .select('id, name, part_no, stock_quantity, is_active')
+        .eq('is_active', true)
+        .order('stock_quantity', { ascending: true })
+        .order('name', { ascending: true }),
     ])
 
     if (contractsRes.error || visitsRes.error || paymentsRes.error || invoicesRes.error) {
@@ -101,14 +161,90 @@ export function DashboardPage() {
         outstandingAmount,
         outstandingInvoiceCount,
       })
+
+      if (!nonAmcRes.error && nonAmcRes.data) {
+        const custMap = new Map(
+          ((customersRes.data ?? []) as Pick<Customer, 'id' | 'name'>[]).map((c) => [c.id, c.name])
+        )
+        const genMap = new Map(
+          ((generatorsRes.data ?? []) as Generator[]).map((g) => [g.id, g])
+        )
+        const workerMap = new Map(
+          ((workersRes.data ?? []) as Pick<Profile, 'id' | 'full_name' | 'phone'>[]).map((w) => [
+            w.id,
+            formatWorkerDisplayName(w),
+          ])
+        )
+        const reportMap = new Map(
+          ((nonAmcReportsRes.data ?? []) as NonAmcVisitReport[]).map((r) => [
+            r.non_amc_visit_id,
+            r,
+          ])
+        )
+
+        const activeUrgent = sortNonAmcVisitsByUrgency(
+          ((nonAmcRes.data ?? []) as NonAmcVisit[]).filter(isActiveNonAmcVisit)
+        ).map((visit) => ({
+          visit,
+          customerName: custMap.get(visit.customer_id) || 'Customer',
+          generatorLabel: formatGeneratorLabel(
+            visit.generator_id ? genMap.get(visit.generator_id) ?? null : null
+          ),
+          workerName: visit.assigned_worker_id
+            ? workerMap.get(visit.assigned_worker_id) ?? null
+            : null,
+          report: reportMap.get(visit.id) ?? null,
+        }))
+
+        setUrgentNonAmcVisits(activeUrgent)
+        setNonAmcError(null)
+      } else {
+        setUrgentNonAmcVisits([])
+        if (nonAmcRes.error) {
+          setNonAmcError(nonAmcRes.error.message || 'Failed to load Non-AMC visits.')
+        }
+      }
+
+      if (!materialsRes.error && materialsRes.data) {
+        const lowItems = (
+          materialsRes.data as Pick<
+            Material,
+            'id' | 'name' | 'part_no' | 'stock_quantity' | 'is_active'
+          >[]
+        )
+          .filter(isLowStockMaterial)
+          .sort(
+            (a, b) =>
+              Number(a.stock_quantity ?? 0) - Number(b.stock_quantity ?? 0) ||
+              a.name.localeCompare(b.name)
+          )
+        setLowStockMaterials(lowItems)
+      } else {
+        setLowStockMaterials([])
+      }
     }
 
     setLoadingMetrics(false)
-  }, [])
+  }, [authLoading, user?.id])
 
   useEffect(() => {
+    if (authLoading || !user?.id) return
     void fetchMetrics()
-  }, [fetchMetrics])
+  }, [authLoading, user?.id, fetchMetrics])
+
+  useEffect(() => {
+    if (authLoading || !user?.id) return
+    const unsubNonAmc = subscribeNonAmcVisitsUpdated(() => {
+      void fetchMetrics()
+    })
+    const unsubInventory = subscribeInventoryUpdated(() => {
+      void fetchMetrics()
+    })
+    return () => {
+      unsubNonAmc()
+      unsubInventory()
+    }
+  }, [authLoading, user?.id, fetchMetrics])
 
   if (authLoading) {
     return <p className="text-sm text-slate-600">Loading dashboard...</p>
@@ -150,52 +286,186 @@ export function DashboardPage() {
         </div>
       ) : metrics ? (
         <div className="space-y-6">
-          {/* Actionable Reminder Summary Strip */}
-          {(metrics.expiringContracts > 0 ||
-            metrics.overdueVisits > 0 ||
-            metrics.outstandingInvoiceCount > 0 ||
-            unreadCount > 0) && (
-            <section className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-900">
-                  Attention Required
-                </h3>
+          {/* PRIORITY 1: URGENT NON-AMC VISITS (Rendered ONLY when at least one active Non-AMC visit exists) */}
+          {nonAmcError && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+              <span>Unable to load Non-AMC visits: {nonAmcError}</span>
+              <button
+                type="button"
+                onClick={() => void fetchMetrics()}
+                className="font-semibold underline cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {urgentNonAmcVisits.length > 0 && (
+            <section
+              data-testid="admin-urgent-non-amc-section"
+              className="rounded-lg border-2 border-red-200 bg-red-50/40 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-red-800">
+                    URGENT NON-AMC VISITS ({urgentNonAmcVisits.length})
+                  </h3>
+                  <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    HIGHEST PRIORITY
+                  </span>
+                </div>
                 <Link
-                  to="/admin/notifications"
-                  className="text-xs font-medium text-amber-900 underline"
+                  to="/admin/non-amc-visits"
+                  className="text-xs font-semibold text-red-800 hover:text-red-950 underline"
                 >
-                  Notification Center ({unreadCount} unread) →
+                  Manage All Non-AMC Visits →
                 </Link>
               </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                {metrics.expiringContracts > 0 && (
-                  <Link
-                    to="/admin/contracts"
-                    className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium text-amber-900 hover:bg-amber-50"
-                  >
-                    {metrics.expiringContracts} AMC{' '}
-                    {metrics.expiringContracts === 1 ? 'contract' : 'contracts'} expiring soon
-                  </Link>
+
+              <div className="space-y-2.5">
+                {urgentNonAmcVisits.map(
+                  ({ visit, customerName, generatorLabel, workerName, report }) => (
+                    <div
+                      key={visit.id}
+                      className="rounded-md border border-red-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-slate-900">
+                            {visit.visit_code}
+                          </span>
+                          <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                            {visit.priority === 'urgent' ? 'URGENT' : visit.priority}
+                          </span>
+                          <StatusBadge status={visit.status} />
+                          <span
+                            className={`text-[11px] font-medium ${
+                              visit.status === 'report_submitted' ||
+                              visit.status === 'under_admin_review'
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {formatTimePending(visit.created_at, visit.scheduled_date, visit.status)}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          {customerName}{' '}
+                          <span className="font-normal text-slate-500">· {generatorLabel}</span>
+                        </p>
+                        <p className="text-xs text-slate-700 line-clamp-2">
+                          {visit.complaint_description}
+                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                          <span>
+                            Worker:{' '}
+                            <strong className={workerName ? 'text-slate-800' : 'text-amber-700'}>
+                              {workerName || 'Unassigned'}
+                            </strong>
+                          </span>
+                          <span>
+                            Scheduled: {formatIndianDate(visit.scheduled_date)}
+                            {visit.scheduled_time ? ` · ${visit.scheduled_time}` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {report && (
+                          <Link
+                            to={`/admin/non-amc-visits/${visit.id}/pdf`}
+                            className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            FSR PDF ({report.fsr_no})
+                          </Link>
+                        )}
+                        <Link
+                          to={`/admin/non-amc-visits/${visit.id}`}
+                          className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          View Visit
+                        </Link>
+                      </div>
+                    </div>
+                  )
                 )}
-                {metrics.overdueVisits > 0 && (
-                  <Link
-                    to="/admin/visits"
-                    className="rounded-md border border-red-300 bg-white px-3 py-1.5 font-medium text-red-800 hover:bg-red-50"
-                  >
-                    {metrics.overdueVisits} overdue{' '}
-                    {metrics.overdueVisits === 1 ? 'visit' : 'visits'}
-                  </Link>
-                )}
-                {metrics.outstandingInvoiceCount > 0 && (
-                  <Link
-                    to="/admin/payments?tab=outstanding"
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    {metrics.outstandingInvoiceCount} outstanding{' '}
-                    {metrics.outstandingInvoiceCount === 1 ? 'invoice' : 'invoices'} requiring
-                    payment
-                  </Link>
-                )}
+              </div>
+            </section>
+          )}
+
+          {/* LOW STOCK ALERTS (Rendered ONLY when at least one active material has stock <= 10) */}
+          {lowStockMaterials.length > 0 && (
+            <section
+              data-testid="admin-low-stock-alerts-section"
+              className="rounded-lg border-2 border-red-200 bg-red-50/40 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="inline-flex h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-red-200"
+                    aria-hidden="true"
+                  />
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-red-800">
+                    LOW STOCK ALERTS ({lowStockMaterials.length})
+                  </h3>
+                  <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    REPLENISHMENT REQUIRED
+                  </span>
+                </div>
+                <Link
+                  to="/admin/materials"
+                  className="text-xs font-semibold text-red-800 hover:text-red-950 underline"
+                >
+                  View Inventory →
+                </Link>
+              </div>
+
+              <div className="overflow-x-auto rounded-md border border-red-200 bg-white">
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Item</th>
+                      <th className="px-4 py-2.5">Part No</th>
+                      <th className="px-4 py-2.5 text-right">Stock</th>
+                      <th className="px-4 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {lowStockMaterials.map((item) => (
+                      <tr key={item.id} className="hover:bg-red-50/40">
+                        <td className="px-4 py-2.5 font-medium text-slate-900">
+                          <Link
+                            to="/admin/materials"
+                            className="hover:underline text-slate-900"
+                          >
+                            {item.name}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                          {item.part_no || '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <span className="inline-flex items-center rounded border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">
+                            {Number(item.stock_quantity ?? 0)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <span
+                            title="Low Stock — Attention Required (Stock is 10 or below)"
+                            className="inline-flex items-center gap-2 text-xs font-semibold text-red-700"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-red-200 shrink-0"
+                            />
+                            <span>Low Stock — Replenishment Required</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}

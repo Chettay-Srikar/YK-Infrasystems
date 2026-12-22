@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exportToCSV } from '../../lib/csv'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import type { DateRange, ReportsDataset } from './types'
 
 interface WorkerReportsProps {
@@ -36,7 +37,7 @@ export function WorkerReports({ data, dateRange }: WorkerReportsProps) {
 
       return {
         id: w.id,
-        name: w.full_name || 'Unnamed Worker',
+        name: formatWorkerDisplayName(w, 'Unnamed Worker'),
         phone: w.phone || '—',
         isActive: w.is_active,
         assigned,

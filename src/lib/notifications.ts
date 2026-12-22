@@ -22,6 +22,9 @@ export interface NotificationMeta {
 
 export function getNotificationMeta(type: string): NotificationMeta {
   const t = type.toLowerCase()
+  if (t.startsWith('non_amc_')) {
+    return { tone: 'warning', category: 'visits', label: 'Urgent Non-AMC' }
+  }
   if (t.startsWith('amc_expir')) {
     return { tone: 'warning', category: 'amc', label: 'AMC Expiry' }
   }

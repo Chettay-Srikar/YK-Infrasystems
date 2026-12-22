@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exportToCSV } from '../../lib/csv'
 import { formatIndianDate } from '../../lib/date'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import type { EffectiveVisitStatus } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../StatusBadge'
 import type { DateRange, ReportsDataset } from './types'
@@ -147,7 +148,7 @@ export function VisitReports({ data, dateRange }: VisitReportsProps) {
           c?.contract_no || '',
           cust?.name || '',
           gen ? [gen.manufacturer, gen.model, gen.serial_number].filter(Boolean).join(' ') : '',
-          worker?.full_name || 'Unassigned',
+          formatWorkerDisplayName(worker),
           v.effective_status,
         ]
       })
@@ -294,7 +295,7 @@ export function VisitReports({ data, dateRange }: VisitReportsProps) {
           <option value="__unassigned__">Unassigned</option>
           {workers.map((w) => (
             <option key={w.id} value={w.id}>
-              {w.full_name || w.phone || w.id}
+              {formatWorkerDisplayName(w)}
             </option>
           ))}
         </select>
@@ -368,7 +369,7 @@ export function VisitReports({ data, dateRange }: VisitReportsProps) {
                         {gen ? [gen.manufacturer, gen.model].filter(Boolean).join(' ') : '—'}
                       </td>
                       <td className="px-4 py-3 text-slate-700">
-                        {worker ? worker.full_name || worker.phone || '—' : 'Unassigned'}
+                        {formatWorkerDisplayName(worker)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <StatusBadge status={v.effective_status} />

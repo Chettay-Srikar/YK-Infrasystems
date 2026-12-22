@@ -6,6 +6,7 @@ import { NotificationBell } from './NotificationBell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { RouteLoader } from './RouteLoader'
 import { YK_LOGO_PATH } from '../lib/branding'
+import { formatWorkerDisplayName } from '../lib/nonAmcVisits'
 
 const workerNavItems = [
   { to: '/worker', label: 'Dashboard', end: true },
@@ -14,7 +15,7 @@ const workerNavItems = [
 ]
 
 export function WorkerLayout() {
-  const { profile, user, signOut } = useAuth()
+  const { profile, signOut } = useAuth()
   const { unreadCount } = useNotifications()
   const location = useLocation()
 
@@ -33,7 +34,7 @@ export function WorkerLayout() {
             <div className="min-w-0">
               <h1 className="text-base font-semibold text-white truncate">YK Infra Systems</h1>
               <p className="text-xs text-blue-100/80 truncate">
-                Worker Portal · {profile?.full_name || user?.email || 'Worker'}
+                Worker Portal · {formatWorkerDisplayName(profile, 'Worker')}
               </p>
             </div>
           </div>

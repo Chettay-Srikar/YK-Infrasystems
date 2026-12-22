@@ -49,10 +49,8 @@ test.describe('Auto-Hide Hover Sidebar & Mobile Drawer Behavior', () => {
     const expandedMainBox = await main.boundingBox()
     expect(expandedSidebarBox).not.toBeNull()
     expect(expandedMainBox).not.toBeNull()
-    // Main content shifts smoothly so sidebar still does not overlap main content
-    expect(expandedSidebarBox!.x + expandedSidebarBox!.width).toBeLessThanOrEqual(
-      expandedMainBox!.x + 2
-    )
+    // Main content stays fixed without jumping or shifting when sidebar expands on hover
+    expect(Math.abs(expandedMainBox!.x - collapsedMainBox!.x)).toBeLessThanOrEqual(2)
 
     // Move cursor outside sidebar into main area -> collapses back to icons-only
     await page.mouse.move(expandedMainBox!.x + 200, expandedMainBox!.y + 200)
@@ -550,7 +548,7 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
     await expect(materialsLink).toBeVisible()
     await materialsLink.click()
     await expect(page).toHaveURL(/\/admin\/materials$/)
-    await expect(materialsLink).toHaveClass(/bg-slate-900/)
+    await expect(materialsLink).toHaveClass(/bg-white\/20/)
     await expect(page.getByRole('heading', { name: 'Materials & Spare Parts' })).toBeVisible()
 
     // 2. Add a new material

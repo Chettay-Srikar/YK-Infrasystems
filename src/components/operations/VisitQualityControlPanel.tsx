@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { formatIndianDate, formatTimestampIST } from '../../lib/date'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import {
   extractReportActivities,
   formatGeneratorLabel,
@@ -145,7 +146,7 @@ export function VisitQualityControlPanel({ visits }: VisitQualityControlPanelPro
                     <td className="px-4 py-3 whitespace-nowrap text-slate-700">
                       {worker ? (
                         <Link to={`/admin/workers/${worker.id}`} className="hover:underline">
-                          {worker.full_name || worker.phone || 'Worker'}
+                          {formatWorkerDisplayName(worker, 'Worker')}
                         </Link>
                       ) : (
                         '—'

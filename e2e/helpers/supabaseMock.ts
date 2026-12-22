@@ -278,6 +278,8 @@ const MOCK_TABLES: Record<string, Record<string, unknown>[]> = {
     },
   ],
   materials: [],
+  non_amc_visits: [],
+  non_amc_visit_reports: [],
   notifications: [
     {
       id: '80000000-0000-4000-8000-000000000001',
@@ -629,6 +631,45 @@ export async function installSupabaseMock(
       return
     }
 
+    if (req.method() === 'POST' && url.pathname.endsWith('/rpc/notify_admins_non_amc_fsr')) {
+      let body: Record<string, unknown> = {}
+      try {
+        body = (req.postDataJSON() as Record<string, unknown>) ?? {}
+      } catch {
+        body = {}
+      }
+      const visitId = String(body.p_non_amc_visit_id ?? '')
+      const nav = (tables.non_amc_visits ?? []).find((v) => String(v.id) === visitId)
+      const rep = (tables.non_amc_visit_reports ?? []).find(
+        (r) => String(r.non_amc_visit_id) === visitId
+      )
+      const link = `/admin/non-amc-visits/${visitId}`
+      const alreadyNotified = (tables.notifications ?? []).some(
+        (n) =>
+          String(n.user_id) === MOCK_ADMIN_ID &&
+          String(n.type) === 'non_amc_fsr_submitted' &&
+          String(n.link) === link
+      )
+      if (nav && !alreadyNotified) {
+        tables.notifications.push({
+          id: `88000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`,
+          user_id: MOCK_ADMIN_ID,
+          type: 'non_amc_fsr_submitted',
+          title: `Non-AMC FSR Ready for Review: ${String(rep?.fsr_no ?? nav.visit_code)}`,
+          body: `${String(nav.visit_code)} — Check sheet submitted and ready for Admin review.`,
+          link,
+          is_read: false,
+          created_at: new Date().toISOString(),
+        })
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(alreadyNotified ? 0 : 1),
+      })
+      return
+    }
+
     if (isRpc && tableName === 'approve_quotation_with_stock') {
       let body: Record<string, unknown> = {}
       try {
@@ -716,6 +757,45 @@ export async function installSupabaseMock(
       return
     }
 
+    if (req.method() === 'POST' && url.pathname.endsWith('/rpc/notify_admins_non_amc_fsr')) {
+      let body: Record<string, unknown> = {}
+      try {
+        body = (req.postDataJSON() as Record<string, unknown>) ?? {}
+      } catch {
+        body = {}
+      }
+      const visitId = String(body.p_non_amc_visit_id ?? '')
+      const nav = (tables.non_amc_visits ?? []).find((v) => String(v.id) === visitId)
+      const rep = (tables.non_amc_visit_reports ?? []).find(
+        (r) => String(r.non_amc_visit_id) === visitId
+      )
+      const link = `/admin/non-amc-visits/${visitId}`
+      const alreadyNotified = (tables.notifications ?? []).some(
+        (n) =>
+          String(n.user_id) === MOCK_ADMIN_ID &&
+          String(n.type) === 'non_amc_fsr_submitted' &&
+          String(n.link) === link
+      )
+      if (nav && !alreadyNotified) {
+        tables.notifications.push({
+          id: `88000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`,
+          user_id: MOCK_ADMIN_ID,
+          type: 'non_amc_fsr_submitted',
+          title: `Non-AMC FSR Ready for Review: ${String(rep?.fsr_no ?? nav.visit_code)}`,
+          body: `${String(nav.visit_code)} — Check sheet submitted and ready for Admin review.`,
+          link,
+          is_read: false,
+          created_at: new Date().toISOString(),
+        })
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(alreadyNotified ? 0 : 1),
+      })
+      return
+    }
+
     if (req.method() === 'DELETE') {
       deletedRequests.push({ table: tableName, url: req.url() })
       const currentRows = tables[tableName] ?? []
@@ -788,6 +868,20 @@ export async function installSupabaseMock(
           const qty = Number(base.quantity ?? 0)
           const price = Number(base.unit_price ?? 0)
           base.line_total = Math.round(qty * price * 100) / 100
+        }
+        if (tableName === 'non_amc_visits') {
+          const nextNum = (tables.non_amc_visits?.length ?? 0) + idx + 1
+          base.visit_code =
+            base.visit_code ?? `NAMC-${String(nextNum).padStart(3, '0')}/26-27`
+          base.priority = base.priority ?? 'urgent'
+          base.created_at = base.created_at ?? new Date().toISOString()
+          base.updated_at = base.updated_at ?? new Date().toISOString()
+        }
+        if (tableName === 'non_amc_visit_reports') {
+          const nextFsr = (tables.non_amc_visit_reports?.length ?? 0) + idx + 1
+          base.fsr_no =
+            base.fsr_no ?? `YK/FSR/${String(nextFsr).padStart(3, '0')}/26-27`
+          base.submitted_at = base.submitted_at ?? new Date().toISOString()
         }
         return base
       })

@@ -5,6 +5,7 @@ import type { Profile } from '../../types/database'
 import { PaginationBar } from '../../components/PaginationBar'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { EditWorkerModal } from '../../components/EditWorkerModal'
 
 const PAGE_SIZE = 25
 
@@ -28,6 +29,7 @@ export function WorkersPage() {
   const [currentPage, setCurrentPage] = useState(1)
 
   const [confirmDeactivate, setConfirmDeactivate] = useState<Profile | null>(null)
+  const [editWorker, setEditWorker] = useState<Profile | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [restrictedDeleteWorker, setRestrictedDeleteWorker] = useState<Profile | null>(null)
 
@@ -276,6 +278,17 @@ export function WorkersPage() {
                       >
                         View
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionError(null)
+                          setFeedback(null)
+                          setEditWorker(worker)
+                        }}
+                        className="text-[#02379F] hover:text-[#0345c4] font-medium cursor-pointer"
+                      >
+                        Edit
+                      </button>
                       {worker.is_active ? (
                         <button
                           type="button"
@@ -353,6 +366,16 @@ export function WorkersPage() {
           </div>
         </div>
       )}
+
+      <EditWorkerModal
+        worker={editWorker}
+        onClose={() => setEditWorker(null)}
+        onSaved={(updated) => {
+          setEditWorker(null)
+          setFeedback(`Worker profile updated to "${updated.full_name || 'Worker'}".`)
+          void fetchWorkers()
+        }}
+      />
 
       <ConfirmDeleteModal
         open={Boolean(restrictedDeleteWorker)}

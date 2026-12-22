@@ -7,6 +7,16 @@
   --yk-sidebar-border: rgba(255, 255, 255, 0.16);
 }
 
+/* Hide visible scrollbar on Admin sidebar while keeping smooth vertical scrolling */
+.sidebar-scroll-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-scroll-hidden::-webkit-scrollbar {
+  display: none;
+}
+
 @page {
   size: A4 portrait;
   margin: 10mm;

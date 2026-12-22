@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import { formatINR } from '../../lib/currency'
 import { daysSinceDate, formatIndianDate } from '../../lib/date'
 import type { AmcContractView, Customer, Generator, Profile, Quotation } from '../../types/database'
@@ -523,7 +524,7 @@ export function RenewContractModal({
                     <option value="">Unassigned</option>
                     {workers.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.full_name || w.phone || w.id}
+                        {formatWorkerDisplayName(w)}
                       </option>
                     ))}
                   </select>

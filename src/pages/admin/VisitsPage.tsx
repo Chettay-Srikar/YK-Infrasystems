@@ -25,6 +25,7 @@ import { VisitStatusToggle } from '../../components/VisitStatusToggle'
 import { extractNotCompletedReason, isNotCompletedVisit } from '../../lib/adminVisitStatus'
 import { deleteVisitSafely, getVisitDeleteRestriction } from '../../lib/safeDelete'
 import { useToast } from '../../context/ToastContext'
+import { formatWorkerDisplayName, subscribeNonAmcVisitsUpdated } from '../../lib/nonAmcVisits'
 import {
   evaluateVisitReport,
   exportOperationsVisitsCSV,
@@ -188,6 +189,12 @@ export function VisitsPage() {
 
   useEffect(() => {
     void fetchData()
+  }, [fetchData])
+
+  useEffect(() => {
+    return subscribeNonAmcVisitsUpdated(() => {
+      void fetchData()
+    })
   }, [fetchData])
 
   const activeWorkers = useMemo(() => workers.filter((w) => w.is_active), [workers])
@@ -682,7 +689,7 @@ export function VisitsPage() {
             <option value="__unassigned__">Unassigned</option>
             {workers.map((w) => (
               <option key={w.id} value={w.id}>
-                {w.full_name || w.phone || w.id}
+                {formatWorkerDisplayName(w)}
                 {!w.is_active ? ' (Inactive)' : ''}
               </option>
             ))}
@@ -839,7 +846,7 @@ export function VisitsPage() {
                   const load = activeCountByWorker.get(w.id) ?? 0
                   return (
                     <option key={w.id} value={w.id}>
-                      {w.full_name || w.phone || w.id} ({load} active)
+                      {formatWorkerDisplayName(w)} ({load} active)
                     </option>
                   )
                 })}
@@ -876,7 +883,7 @@ export function VisitsPage() {
           {sameDateWarnings.length > 0 && selectedBulkWorker && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
               <strong>Advisory — Same-Date Workload:</strong>{' '}
-              {selectedBulkWorker.full_name || 'Selected technician'} will have multiple visits on:{' '}
+              {formatWorkerDisplayName(selectedBulkWorker, 'Selected technician')} will have multiple visits on:{' '}
               {sameDateWarnings
                 .map(
                   (w) =>
@@ -993,7 +1000,7 @@ export function VisitsPage() {
                     <td className="px-4 py-3 text-slate-700">
                       {worker ? (
                         <Link to={`/admin/workers/${worker.id}`} className="hover:underline">
-                          {worker.full_name || worker.phone || '—'}
+                          {formatWorkerDisplayName(worker)}
                         </Link>
                       ) : (
                         <span className="text-amber-700 font-medium">Unassigned</span>
@@ -1086,7 +1093,7 @@ export function VisitsPage() {
                   </span>{' '}
                   to{' '}
                   <span className="font-semibold text-slate-900">
-                    {selectedBulkWorker?.full_name || selectedBulkWorker?.phone || 'selected technician'}
+                    {formatWorkerDisplayName(selectedBulkWorker, 'selected technician')}
                   </span>
                   ? Scheduled visits will move to <strong>Assigned</strong>; in-progress and pending
                   statuses will be preserved.

@@ -34,6 +34,7 @@ import {
   getVisitReportDeleteRestriction,
 } from '../../lib/safeDelete'
 import { useToast } from '../../context/ToastContext'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -450,7 +451,7 @@ export function VisitDetailPage() {
                   to={`/admin/workers/${worker.id}`}
                   className="underline decoration-slate-300 hover:decoration-slate-900"
                 >
-                  {worker.full_name || worker.phone || '—'}
+                  {formatWorkerDisplayName(worker)}
                 </Link>
               ) : (
                 'Unassigned'
@@ -548,7 +549,7 @@ export function VisitDetailPage() {
                   <option value="">Unassigned</option>
                   {worker && !worker.is_active && (
                     <option value={worker.id}>
-                      {worker.full_name || worker.phone || worker.id} (Inactive)
+                      {formatWorkerDisplayName(worker)} (Inactive)
                     </option>
                   )}
                   {activeWorkers.map((w) => {
@@ -556,7 +557,7 @@ export function VisitDetailPage() {
                     const sameDateCount = workerAvailability.sameDateByWorker.get(w.id) ?? 0
                     return (
                       <option key={w.id} value={w.id}>
-                        {w.full_name || w.phone || w.id}
+                        {formatWorkerDisplayName(w)}
                         {w.phone ? ` (${w.phone})` : ''} — {activeCount} active
                         {sameDateCount > 0
                           ? `, ${sameDateCount} on ${formatIndianDate(visit.scheduled_date)}`
@@ -620,9 +621,10 @@ export function VisitDetailPage() {
                   <span className="font-semibold text-slate-900">Visit #{visit.visit_no}</span> (
                   {formatIndianDate(visit.scheduled_date)}) to{' '}
                   <span className="font-semibold text-slate-900">
-                    {activeWorkers.find((w) => w.id === selectedWorkerId)?.full_name ||
-                      activeWorkers.find((w) => w.id === selectedWorkerId)?.phone ||
-                      'selected technician'}
+                    {formatWorkerDisplayName(
+                      activeWorkers.find((w) => w.id === selectedWorkerId),
+                      'selected technician'
+                    )}
                   </span>
                   ?
                 </>

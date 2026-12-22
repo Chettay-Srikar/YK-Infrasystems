@@ -245,4 +245,148 @@ test.describe('Materials Catalog & Atomic Approval Stock Deduction', () => {
     expect(unexpectedConsoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
+
+  test('displays Red (0-10), Orange (11-19), Green (20+) indicators after Status and syncs Dashboard Low Stock Alerts on replenishment', async ({
+    page,
+  }) => {
+    const id0 = '70000000-0000-4000-8000-000000009200'
+    const id10 = '70000000-0000-4000-8000-000000009210'
+    const id11 = '70000000-0000-4000-8000-000000009211'
+    const id19 = '70000000-0000-4000-8000-000000009219'
+    const id20 = '70000000-0000-4000-8000-000000009220'
+    const id21 = '70000000-0000-4000-8000-000000009221'
+
+    await installSupabaseMock(page, {
+      materials: [
+        {
+          id: id0,
+          name: 'Battery Pack',
+          part_no: 'BT-000',
+          hsn: '85071000',
+          description: null,
+          unit: 'nos',
+          default_price: 4500,
+          stock_quantity: 0,
+          is_active: true,
+        },
+        {
+          id: id10,
+          name: 'Fuel Filter',
+          part_no: 'FF-010',
+          hsn: '84212300',
+          description: null,
+          unit: 'nos',
+          default_price: 600,
+          stock_quantity: 10,
+          is_active: true,
+        },
+        {
+          id: id11,
+          name: 'Oil Filter',
+          part_no: 'OF-011',
+          hsn: '84212300',
+          description: null,
+          unit: 'nos',
+          default_price: 450,
+          stock_quantity: 11,
+          is_active: true,
+        },
+        {
+          id: id19,
+          name: 'Coolant 5L',
+          part_no: 'CL-019',
+          hsn: '38200000',
+          description: null,
+          unit: 'ltr',
+          default_price: 900,
+          stock_quantity: 19,
+          is_active: true,
+        },
+        {
+          id: id20,
+          name: 'Fan Belt',
+          part_no: 'FB-020',
+          hsn: '40103100',
+          description: null,
+          unit: 'nos',
+          default_price: 350,
+          stock_quantity: 20,
+          is_active: true,
+        },
+        {
+          id: id21,
+          name: 'Engine Oil 15W40',
+          part_no: 'EO-021',
+          hsn: '27101980',
+          description: null,
+          unit: 'ltr',
+          default_price: 320,
+          stock_quantity: 21,
+          is_active: true,
+        },
+      ],
+    })
+
+    await signInAs(page, 'admin')
+
+    // 1. Admin Dashboard shows LOW STOCK ALERTS (2) for stock 0 and stock 10 (not 11+)
+    const alertSection = page.getByTestId('admin-low-stock-alerts-section')
+    await expect(alertSection).toBeVisible()
+    await expect(alertSection).toContainText('LOW STOCK ALERTS (2)')
+    await expect(alertSection).toContainText('Battery Pack')
+    await expect(alertSection).toContainText('BT-000')
+    await expect(alertSection).toContainText('Fuel Filter')
+    await expect(alertSection).toContainText('FF-010')
+    await expect(alertSection).toContainText('Low Stock — Replenishment Required')
+    await expect(alertSection).not.toContainText('Oil Filter')
+    await expect(alertSection).not.toContainText('Fan Belt')
+
+    // Clicking View Inventory navigates to Materials & Spare Parts
+    await alertSection.getByRole('link', { name: /View Inventory/i }).click()
+    await expect(page).toHaveURL(/\/admin\/materials$/)
+    await expect(page.getByTestId(`material-stock-${id0}`)).toBeVisible()
+
+    // 2. Verify Indicator column is placed right after Status
+    const headers = await page.locator('thead th').allInnerTexts()
+    const statusIdx = headers.findIndex((h) => /^status$/i.test(h.trim()))
+    const indicatorIdx = headers.findIndex((h) => /^indicator$/i.test(h.trim()))
+    expect(statusIdx).toBeGreaterThan(-1)
+    expect(indicatorIdx).toBe(statusIdx + 1)
+
+    // 3. Verify all boundary stock indicators: 0 Red, 10 Red, 11 Orange, 19 Orange, 20 Green, 21 Green
+    await expect(page.getByTestId(`material-indicator-${id0}`)).toHaveAttribute('data-stock-level', 'low')
+    await expect(page.getByTestId(`material-indicator-${id0}`)).toContainText('Red')
+
+    await expect(page.getByTestId(`material-indicator-${id10}`)).toHaveAttribute('data-stock-level', 'low')
+    await expect(page.getByTestId(`material-indicator-${id10}`)).toContainText('Red')
+
+    await expect(page.getByTestId(`material-indicator-${id11}`)).toHaveAttribute('data-stock-level', 'replenish')
+    await expect(page.getByTestId(`material-indicator-${id11}`)).toContainText('Orange')
+
+    await expect(page.getByTestId(`material-indicator-${id19}`)).toHaveAttribute('data-stock-level', 'replenish')
+    await expect(page.getByTestId(`material-indicator-${id19}`)).toContainText('Orange')
+
+    await expect(page.getByTestId(`material-indicator-${id20}`)).toHaveAttribute('data-stock-level', 'available')
+    await expect(page.getByTestId(`material-indicator-${id20}`)).toContainText('Green')
+
+    await expect(page.getByTestId(`material-indicator-${id21}`)).toHaveAttribute('data-stock-level', 'available')
+    await expect(page.getByTestId(`material-indicator-${id21}`)).toContainText('Green')
+
+    // 4. Replenish both low-stock items above 10 (Battery Pack -> 15 Orange, Fuel Filter -> 20 Green)
+    await page.locator('tr', { hasText: 'Battery Pack' }).getByRole('button', { name: 'Edit' }).click()
+    await page.getByLabel(/Available Quantity/i).fill('15')
+    await page.getByRole('button', { name: 'Update Material' }).click()
+    await expect(page.getByTestId(`material-indicator-${id0}`)).toHaveAttribute('data-stock-level', 'replenish')
+    await expect(page.getByTestId(`material-indicator-${id0}`)).toContainText('Orange')
+
+    await page.locator('tr', { hasText: 'Fuel Filter' }).getByRole('button', { name: 'Edit' }).click()
+    await page.getByLabel(/Available Quantity/i).fill('20')
+    await page.getByRole('button', { name: 'Update Material' }).click()
+    await expect(page.getByTestId(`material-indicator-${id10}`)).toHaveAttribute('data-stock-level', 'available')
+    await expect(page.getByTestId(`material-indicator-${id10}`)).toContainText('Green')
+
+    // 5. Return to Admin Dashboard -> LOW STOCK ALERTS section is completely hidden
+    await page.goto('/admin')
+    await expect(page.getByTestId('admin-low-stock-alerts-section')).toHaveCount(0)
+  })
 })

@@ -10,14 +10,21 @@ const STATUS_STYLES: Record<string, string> = {
   renewed: 'bg-blue-50 text-blue-700 border-blue-200',
   cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
 
-  // Visit statuses (v_visits.effective_status + admin not_completed indicator)
+  // Visit statuses (v_visits.effective_status + admin not_completed + Non-AMC statuses)
   scheduled: 'bg-slate-100 text-slate-700 border-slate-200',
   assigned: 'bg-blue-50 text-blue-700 border-blue-200',
   in_progress: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  report_submitted: 'bg-purple-50 text-purple-800 border-purple-200',
+  under_admin_review: 'bg-cyan-50 text-cyan-800 border-cyan-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   pending: 'bg-amber-50 text-amber-800 border-amber-200',
   not_completed: 'bg-orange-50 text-orange-800 border-orange-200',
   overdue: 'bg-red-50 text-red-700 border-red-200',
+
+  // Non-AMC Priority badges
+  urgent: 'bg-red-600 text-white border-red-700',
+  high: 'bg-orange-100 text-orange-800 border-orange-300',
+  normal: 'bg-slate-100 text-slate-700 border-slate-200',
 
   // Quotation & Invoice statuses
   draft: 'bg-slate-100 text-slate-700 border-slate-200',

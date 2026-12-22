@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { formatWorkerDisplayName } from '../lib/nonAmcVisits'
 import type {
   AmcContractView,
   ContractStatus,
@@ -437,7 +438,7 @@ export function ContractFormModal({
                   <option value="">Unassigned</option>
                   {workers.map((w) => (
                     <option key={w.id} value={w.id}>
-                      {w.full_name || w.phone || w.id}
+                      {formatWorkerDisplayName(w)}
                     </option>
                   ))}
                 </select>

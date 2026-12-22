@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatIndianDate } from '../../lib/date'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import { createWorkerVisitNotification } from '../../lib/notifications'
 import type { Profile, VisitStatus, VisitView } from '../../types/database'
 import type { EnrichedVisit } from './operationsTypes'
@@ -145,7 +146,7 @@ export function QuickAssignModal({
                 <option value="">Unassigned</option>
                 {currentWorker && !currentWorker.is_active && (
                   <option value={currentWorker.id}>
-                    {currentWorker.full_name || currentWorker.phone || currentWorker.id} (Inactive)
+                    {formatWorkerDisplayName(currentWorker)} (Inactive)
                   </option>
                 )}
                 {activeWorkers.map((w) => {
@@ -153,7 +154,7 @@ export function QuickAssignModal({
                   const dayCount = workerAvailability.sameDateByWorker.get(w.id) ?? 0
                   return (
                     <option key={w.id} value={w.id}>
-                      {w.full_name || w.phone || w.id} — {activeCount} active
+                      {formatWorkerDisplayName(w)} — {activeCount} active
                       {dayCount > 0 ? `, ${dayCount} on ${formatIndianDate(visit.scheduled_date)}` : ''}
                     </option>
                   )
@@ -163,7 +164,7 @@ export function QuickAssignModal({
 
             {sameDateCount > 0 && nextWorker && (
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                <strong>Advisory:</strong> {nextWorker.full_name || 'This technician'} already has{' '}
+                <strong>Advisory:</strong> {formatWorkerDisplayName(nextWorker, 'This technician')} already has{' '}
                 {sameDateCount} other active visit{sameDateCount === 1 ? '' : 's'} scheduled on{' '}
                 {formatIndianDate(visit.scheduled_date)}. You may still proceed if intended.
               </div>
@@ -196,8 +197,8 @@ export function QuickAssignModal({
                 {!nextWorkerId
                   ? 'Unassign technician from this visit'
                   : visit.worker_id
-                  ? `Reassign to ${nextWorker?.full_name || nextWorker?.phone || 'selected technician'}`
-                  : `Assign to ${nextWorker?.full_name || nextWorker?.phone || 'selected technician'}`}
+                  ? `Reassign to ${formatWorkerDisplayName(nextWorker, 'selected technician')}`
+                  : `Assign to ${formatWorkerDisplayName(nextWorker, 'selected technician')}`}
               </p>
               {visit.status === 'scheduled' && nextWorkerId && (
                 <p className="text-xs text-slate-500">

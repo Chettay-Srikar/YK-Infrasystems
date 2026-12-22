@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { addDaysYmd, daysSinceDate, formatIndianDate } from '../../lib/date'
+import { formatWorkerDisplayName } from '../../lib/nonAmcVisits'
 import { StatusBadge } from '../StatusBadge'
 import {
   exportOperationsVisitsCSV,
@@ -335,7 +336,7 @@ export function DailyServiceControlBoard({
                               to={`/admin/workers/${item.worker.id}`}
                               className="font-medium text-slate-800 hover:underline"
                             >
-                              {item.worker.full_name || item.worker.phone || 'Worker'}
+                              {formatWorkerDisplayName(item.worker, 'Worker')}
                             </Link>
                           ) : (
                             <span className="font-medium text-amber-700">Unassigned</span>

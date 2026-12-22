@@ -1,36 +1,56 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
-import { useNotifications } from '../../context/NotificationContext'
 import { supabase } from '../../lib/supabase'
-import { getTodayIST } from '../../lib/date'
-import type { AmcContractView, Customer, VisitView } from '../../types/database'
+import { formatIndianDate, getTodayIST } from '../../lib/date'
+import {
+  formatNonAmcPriorityLabel,
+  formatWorkerDisplayName,
+  isActiveNonAmcVisit,
+  sortNonAmcVisitsByUrgency,
+  subscribeNonAmcVisitsUpdated,
+} from '../../lib/nonAmcVisits'
+import { formatGeneratorLabel } from '../../components/operations/operationsTypes'
+import type {
+  AmcContractView,
+  Customer,
+  Generator,
+  NonAmcVisit,
+  VisitView,
+} from '../../types/database'
 import { StatusBadge } from '../../components/StatusBadge'
 
 export function WorkerHomePage() {
   const { profile, user, loading: authLoading } = useAuth()
-  const { unreadCount } = useNotifications()
   const [visits, setVisits] = useState<VisitView[]>([])
+  const [nonAmcVisits, setNonAmcVisits] = useState<NonAmcVisit[]>([])
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
+  const [generators, setGenerators] = useState<Generator[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const todayIST = getTodayIST()
 
   const fetchDashboard = useCallback(async () => {
-    if (!user?.id) return
+    if (authLoading || !user?.id) return
     setLoading(true)
     setError(null)
 
-    const [visitsRes, contractsRes, customersRes] = await Promise.all([
+    const [visitsRes, nonAmcRes, contractsRes, customersRes, generatorsRes] = await Promise.all([
       supabase
         .from('v_visits')
         .select('*')
         .eq('worker_id', user.id)
         .order('scheduled_date', { ascending: true }),
+      supabase
+        .from('non_amc_visits')
+        .select('*')
+        .eq('assigned_worker_id', user.id)
+        .order('scheduled_date', { ascending: true }),
       supabase.from('v_contracts').select('id, contract_no, customer_id, generator_id'),
-      supabase.from('customers').select('id, name, site_location'),
+      supabase.from('customers').select('id, name, phone, address, site_location'),
+      supabase.from('generators').select('id, manufacturer, model, kva, serial_number'),
     ])
 
     if (visitsRes.error) {
@@ -38,16 +58,28 @@ export function WorkerHomePage() {
       setVisits([])
     } else {
       setVisits((visitsRes.data ?? []) as VisitView[])
+      setNonAmcVisits(
+        !nonAmcRes.error && nonAmcRes.data ? (nonAmcRes.data as NonAmcVisit[]) : []
+      )
       setContracts((contractsRes.data ?? []) as AmcContractView[])
       setCustomers((customersRes.data ?? []) as Customer[])
+      setGenerators((generatorsRes.data ?? []) as Generator[])
     }
 
     setLoading(false)
-  }, [user?.id])
+  }, [authLoading, user?.id])
 
   useEffect(() => {
+    if (authLoading || !user?.id) return
     void fetchDashboard()
-  }, [fetchDashboard])
+  }, [authLoading, user?.id, fetchDashboard])
+
+  useEffect(() => {
+    if (authLoading || !user?.id) return
+    return subscribeNonAmcVisitsUpdated(() => {
+      void fetchDashboard()
+    })
+  }, [authLoading, user?.id, fetchDashboard])
 
   const contractMap = useMemo(() => {
     const map = new Map<string, AmcContractView>()
@@ -61,20 +93,55 @@ export function WorkerHomePage() {
     return map
   }, [customers])
 
+  const generatorMap = useMemo(() => {
+    const map = new Map<string, Generator>()
+    for (const g of generators) map.set(g.id, g)
+    return map
+  }, [generators])
+
+  const activeNonAmcVisits = useMemo(
+    () => sortNonAmcVisitsByUrgency(nonAmcVisits.filter(isActiveNonAmcVisit)),
+    [nonAmcVisits]
+  )
+
   const summary = useMemo(() => {
-    const today = visits.filter(
-      (v) => v.scheduled_date === todayIST && v.effective_status !== 'completed'
-    ).length
-    const upcoming = visits.filter(
-      (v) => v.scheduled_date > todayIST && v.effective_status !== 'completed'
-    ).length
-    const inProgress = visits.filter((v) => v.effective_status === 'in_progress').length
-    const completed = visits.filter((v) => v.effective_status === 'completed').length
-    const pending = visits.filter((v) => v.effective_status === 'pending').length
-    const overdue = visits.filter((v) => v.effective_status === 'overdue').length
+    const today =
+      visits.filter((v) => v.scheduled_date === todayIST && v.effective_status !== 'completed')
+        .length +
+      nonAmcVisits.filter(
+        (v) =>
+          v.scheduled_date === todayIST && v.status !== 'completed' && v.status !== 'cancelled'
+      ).length
+    const upcoming =
+      visits.filter((v) => v.scheduled_date > todayIST && v.effective_status !== 'completed')
+        .length +
+      nonAmcVisits.filter(
+        (v) => v.scheduled_date > todayIST && v.status !== 'completed' && v.status !== 'cancelled'
+      ).length
+    const inProgress =
+      visits.filter((v) => v.effective_status === 'in_progress').length +
+      nonAmcVisits.filter((v) => v.status === 'in_progress').length
+    const completed =
+      visits.filter((v) => v.effective_status === 'completed').length +
+      nonAmcVisits.filter((v) => v.status === 'completed').length
+    const pending =
+      visits.filter((v) => v.effective_status === 'pending').length +
+      nonAmcVisits.filter(
+        (v) => v.status === 'report_submitted' || v.status === 'under_admin_review'
+      ).length
+    const overdue =
+      visits.filter((v) => v.effective_status === 'overdue').length +
+      nonAmcVisits.filter(
+        (v) =>
+          v.scheduled_date < todayIST &&
+          v.status !== 'completed' &&
+          v.status !== 'cancelled' &&
+          v.status !== 'report_submitted' &&
+          v.status !== 'under_admin_review'
+      ).length
 
     return { today, upcoming, inProgress, completed, pending, overdue }
-  }, [visits, todayIST])
+  }, [visits, nonAmcVisits, todayIST])
 
   const activeFocusVisits = useMemo(() => {
     return visits
@@ -104,7 +171,7 @@ export function WorkerHomePage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
-            Hello, {profile.full_name || user?.email || 'Worker'}
+            Hello, {formatWorkerDisplayName(profile, 'Worker')}
           </h2>
           <p className="text-sm text-slate-600">Your maintenance visits summary ({todayIST})</p>
         </div>
@@ -115,18 +182,6 @@ export function WorkerHomePage() {
           View All My Visits
         </Link>
       </div>
-
-      {unreadCount > 0 && (
-        <Link
-          to="/worker/notifications"
-          className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 hover:bg-blue-100"
-        >
-          <span className="font-medium">
-            You have {unreadCount} unread {unreadCount === 1 ? 'notification' : 'notifications'}
-          </span>
-          <span className="text-xs font-semibold underline">View Alerts →</span>
-        </Link>
-      )}
 
       {loading ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
@@ -143,7 +198,7 @@ export function WorkerHomePage() {
             Retry
           </button>
         </div>
-      ) : visits.length === 0 ? (
+      ) : visits.length === 0 && activeNonAmcVisits.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
           <p className="text-base font-medium text-slate-900">No visits assigned yet</p>
           <p className="mt-1 text-sm text-slate-600">
@@ -152,6 +207,80 @@ export function WorkerHomePage() {
         </div>
       ) : (
         <>
+          {/* PRIORITY 1: MY URGENT NON-AMC VISITS (Always Above AMC Visits) */}
+          {activeNonAmcVisits.length > 0 && (
+            <section
+              data-testid="worker-urgent-non-amc-section"
+              className="rounded-lg border-2 border-red-200 bg-red-50/50 p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-red-800">
+                    MY URGENT NON-AMC VISITS ({activeNonAmcVisits.length})
+                  </h3>
+                </div>
+                <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  URGENT
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {activeNonAmcVisits.map((nav) => {
+                  const cust = customerMap.get(nav.customer_id)
+                  const gen = nav.generator_id ? generatorMap.get(nav.generator_id) ?? null : null
+                  return (
+                    <Link
+                      key={nav.id}
+                      to={`/worker/non-amc-visits/${nav.id}`}
+                      className="block rounded-lg border border-red-200 bg-white p-4 hover:border-red-400 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                              URGENT
+                            </span>
+                            <span className="text-xs font-semibold text-slate-700">
+                              {nav.visit_code}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-base font-semibold text-slate-900">
+                            {cust?.name || 'Customer'}
+                          </p>
+                          {cust?.phone && (
+                            <p className="text-xs text-slate-600">Phone: {cust.phone}</p>
+                          )}
+                        </div>
+                        <StatusBadge status={nav.status} />
+                      </div>
+
+                      <p className="text-sm text-slate-800 font-medium line-clamp-2">
+                        {nav.complaint_description}
+                      </p>
+
+                      <div className="text-xs text-slate-600 space-y-0.5">
+                        <p>Generator: {formatGeneratorLabel(gen)}</p>
+                        <p>
+                          Site:{' '}
+                          {nav.site_address ||
+                            cust?.site_location ||
+                            cust?.address ||
+                            'Not specified'}
+                        </p>
+                        <p className="font-medium text-slate-700">
+                          Scheduled: {formatIndianDate(nav.scheduled_date)}
+                          {nav.scheduled_time ? ` · ${nav.scheduled_time}` : ''} ·{' '}
+                          {formatNonAmcPriorityLabel(nav.priority)}
+                        </p>
+                      </div>
+                    </Link>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
             <Link
               to="/worker/visits?filter=today"
