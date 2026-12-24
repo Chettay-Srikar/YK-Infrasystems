@@ -280,6 +280,7 @@ const MOCK_TABLES: Record<string, Record<string, unknown>[]> = {
   materials: [],
   non_amc_visits: [],
   non_amc_visit_reports: [],
+  push_subscriptions: [],
   notifications: [
     {
       id: '80000000-0000-4000-8000-000000000001',
@@ -462,6 +463,23 @@ export async function installSupabaseMock(
     })
   })
 
+  await page.route('**/functions/v1/send-push-notification', async (route: Route) => {
+    const req = route.request()
+    if (req.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+    const uid = activeUser?.id ?? null
+    const matching = uid
+      ? (tables.push_subscriptions ?? []).filter((s) => s.user_id === uid && s.is_active !== false)
+      : []
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ sent: matching.length, removed: 0, failed: 0 }),
+    })
+  })
+
   await page.route('**/rest/v1/**', async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -470,6 +488,60 @@ export async function installSupabaseMock(
     const isRpc = segments[segments.length - 2] === 'rpc'
     const accept = (req.headers()['accept'] || '').toLowerCase()
     const wantsSingleObject = accept.includes('application/vnd.pgrst.object+json')
+
+    if (isRpc && tableName === 'upsert_push_subscription') {
+      const uid = activeUser?.id ?? ''
+      if (!uid) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Authentication required.' }),
+        })
+        return
+      }
+      const body = (req.postDataJSON() ?? {}) as Record<string, unknown>
+      const endpoint = String(body.p_endpoint ?? '').trim()
+      const subs = tables.push_subscriptions ?? []
+      const nowIso = new Date().toISOString()
+      const existing = subs.find((s) => String(s.endpoint ?? '') === endpoint)
+      if (existing) {
+        existing.user_id = uid
+        existing.p256dh = String(body.p_p256dh ?? '')
+        existing.auth = String(body.p_auth ?? '')
+        existing.user_agent = body.p_user_agent ?? null
+        existing.device_label = body.p_device_label ?? null
+        existing.is_active = true
+        existing.last_used_at = nowIso
+        existing.updated_at = nowIso
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(existing.id),
+        })
+        return
+      }
+      const newId = `99000000-0000-4000-8000-${String(subs.length + 1).padStart(12, '0')}`
+      subs.push({
+        id: newId,
+        user_id: uid,
+        endpoint,
+        p256dh: String(body.p_p256dh ?? ''),
+        auth: String(body.p_auth ?? ''),
+        user_agent: body.p_user_agent ?? null,
+        device_label: body.p_device_label ?? null,
+        is_active: true,
+        last_used_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      })
+      tables.push_subscriptions = subs
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(newId),
+      })
+      return
+    }
 
     if (isRpc && tableName === 'next_normal_quotation_no') {
       normalQuotationCounter += 1
