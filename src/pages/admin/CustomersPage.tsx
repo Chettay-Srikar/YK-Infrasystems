@@ -11,6 +11,30 @@ import { useToast } from '../../context/ToastContext'
 
 const PAGE_SIZE = 25
 
+function compareCustomersByCode(a: Customer, b: Customer): number {
+  const rawA = a.customer_code == null ? '' : String(a.customer_code).trim()
+  const rawB = b.customer_code == null ? '' : String(b.customer_code).trim()
+
+  if (!rawA && !rawB) return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  if (!rawA) return 1
+  if (!rawB) return -1
+
+  const isNumA = /^\d+(\.\d+)?$/.test(rawA)
+  const isNumB = /^\d+(\.\d+)?$/.test(rawB)
+
+  if (isNumA && isNumB) {
+    const diff = Number(rawA) - Number(rawB)
+    if (diff !== 0) return diff
+  } else if (isNumA !== isNumB) {
+    return isNumA ? -1 : 1
+  } else {
+    const cmp = rawA.localeCompare(rawB, undefined, { numeric: true, sensitivity: 'base' })
+    if (cmp !== 0) return cmp
+  }
+
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+}
+
 export function CustomersPage() {
   const { showToast } = useToast()
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -50,7 +74,8 @@ export function CustomersPage() {
       setError(custRes.error.message)
       setCustomers([])
     } else {
-      setCustomers((custRes.data ?? []) as Customer[])
+      const sortedCustomers = ([...(custRes.data ?? [])] as Customer[]).sort(compareCustomersByCode)
+      setCustomers(sortedCustomers)
 
       const countBy = (rows: unknown[] | null | undefined) => {
         const m = new Map<string, number>()
