@@ -64,7 +64,6 @@ export function CustomerFormModal({ customer, onClose, onSaved }: CustomerFormMo
     }
 
     const payload = {
-      customer_code: toNull(form.customer_code),
       name: trimmedName,
       contact_person: toNull(form.contact_person),
       phone: toNull(form.phone),
@@ -140,21 +139,23 @@ export function CustomerFormModal({ customer, onClose, onSaved }: CustomerFormMo
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="customer_code" className="block text-sm font-medium text-slate-700 mb-1">
-                Customer Code
-              </label>
-              <input
-                id="customer_code"
-                type="text"
-                value={form.customer_code}
-                onChange={(e) => updateField('customer_code', e.target.value)}
-                disabled={submitting}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
+            {isEditing && (
+              <div>
+                <label htmlFor="customer_code" className="block text-sm font-medium text-slate-700 mb-1">
+                  Customer Code
+                </label>
+                <input
+                  id="customer_code"
+                  type="text"
+                  value={form.customer_code}
+                  readOnly
+                  disabled
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-600 bg-slate-100 cursor-not-allowed"
+                />
+              </div>
+            )}
 
-            <div>
+            <div className={isEditing ? '' : 'sm:col-span-2'}>
               <label htmlFor="name" className="block text-sm font-medium text-slate-700 mb-1">
                 Name <span className="text-red-600">*</span>
               </label>

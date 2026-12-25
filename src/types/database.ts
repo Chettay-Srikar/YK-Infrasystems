@@ -162,6 +162,7 @@ export interface VisitView {
   started_at: string | null
   completed_at: string | null
   effective_status: EffectiveVisitStatus
+  scheduled_date_manual?: boolean
 }
 
 export interface VisitReport {

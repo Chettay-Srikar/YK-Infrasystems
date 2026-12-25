@@ -369,6 +369,14 @@ export async function installSupabaseMock(
 
   const deletedRequests: { table: string; url: string }[] = []
   let normalQuotationCounter = 0
+  let nextCustomerCode = (tables.customers ?? []).reduce((max, row) => {
+    const raw = String(row.customer_code ?? '').trim()
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw)
+      if (n > max) return n
+    }
+    return max
+  }, 0)
 
   await page.route('**/auth/v1/**', async (route: Route) => {
     const req = route.request()
@@ -906,6 +914,11 @@ export async function installSupabaseMock(
             rec.id ??
             `99000000-0000-4000-8000-${String(Date.now() + idx).slice(-12).padStart(12, '0')}`,
           ...rec,
+        }
+        if (tableName === 'customers') {
+          nextCustomerCode += 1
+          base.customer_code = String(nextCustomerCode)
+          base.created_at = base.created_at ?? new Date().toISOString()
         }
         if (tableName === 'quotations') {
           base.quotation_no = base.quotation_no ?? `YK/AMC-NEW-26/${(tables.quotations?.length ?? 0) + 1}`
