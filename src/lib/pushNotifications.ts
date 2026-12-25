@@ -124,6 +124,59 @@ async function getExistingSubscription(): Promise<PushSubscription | null> {
   return reg.pushManager.getSubscription()
 }
 
+/**
+ * Idempotently stores a browser PushSubscription for the signed-in user.
+ * `upsert_push_subscription` uses ON CONFLICT (endpoint), so repeated calls never
+ * create duplicate rows.
+ */
+async function saveSubscriptionForUser(
+  userId: string,
+  subscription: PushSubscription
+): Promise<{ ok: boolean; endpoint: string; message?: string }> {
+  const json = subscription.toJSON()
+  const endpoint = subscription.endpoint || json.endpoint || ''
+  const p256dh = json.keys?.p256dh || ''
+  const auth = json.keys?.auth || ''
+
+  if (!endpoint || !p256dh || !auth) {
+    return { ok: false, endpoint, message: 'Could not read push subscription keys from this browser.' }
+  }
+
+  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : null
+  const deviceLabel = getDeviceLabel()
+
+  const { error: rpcError } = await supabase.rpc('upsert_push_subscription', {
+    p_endpoint: endpoint,
+    p_p256dh: p256dh,
+    p_auth: auth,
+    p_user_agent: userAgent,
+    p_device_label: deviceLabel,
+  })
+
+  if (!rpcError) return { ok: true, endpoint }
+
+  // Fallback for environments where the RPC hasn't been installed
+  const { error: upsertError } = await supabase.from('push_subscriptions').upsert(
+    {
+      user_id: userId,
+      endpoint,
+      p256dh,
+      auth,
+      user_agent: userAgent,
+      device_label: deviceLabel,
+      is_active: true,
+      last_used_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'endpoint' }
+  )
+
+  if (upsertError) {
+    return { ok: false, endpoint, message: upsertError.message || rpcError.message }
+  }
+  return { ok: true, endpoint }
+}
+
 export async function getCurrentDevicePushState(userId: string): Promise<CurrentDevicePushState> {
   const environment = getPushEnvironmentStatus()
   if (!environment.supported || environment.permission !== 'granted') {
@@ -131,6 +184,8 @@ export async function getCurrentDevicePushState(userId: string): Promise<Current
   }
 
   try {
+    // A browser subscription only exists if the user enabled push on this device
+    // and has not disabled it (disable/sign-out both call unsubscribe()).
     const subscription = await getExistingSubscription()
     if (!subscription?.endpoint) {
       return { environment, enabled: false, endpoint: null }
@@ -138,17 +193,20 @@ export async function getCurrentDevicePushState(userId: string): Promise<Current
 
     const { data, error } = await supabase
       .from('push_subscriptions')
-      .select('id, is_active')
+      .select('id')
       .eq('user_id', userId)
       .eq('endpoint', subscription.endpoint)
       .eq('is_active', true)
       .maybeSingle()
 
-    if (error || !data) {
-      return { environment, enabled: false, endpoint: subscription.endpoint }
+    if (!error && data) {
+      return { environment, enabled: true, endpoint: subscription.endpoint }
     }
 
-    return { environment, enabled: true, endpoint: subscription.endpoint }
+    // Browser is still subscribed but the server row is missing or unreadable for
+    // this user: re-link it idempotently instead of falsely showing "Off".
+    const saved = await saveSubscriptionForUser(userId, subscription)
+    return { environment, enabled: saved.ok, endpoint: subscription.endpoint }
   } catch {
     return { environment, enabled: false, endpoint: null }
   }
@@ -210,60 +268,19 @@ export async function enableDevicePushNotifications(userId: string): Promise<Pus
       })
     }
 
-    const json = subscription.toJSON()
-    const endpoint = subscription.endpoint || json.endpoint || ''
-    const p256dh = json.keys?.p256dh || ''
-    const auth = json.keys?.auth || ''
-
-    if (!endpoint || !p256dh || !auth) {
+    const saved = await saveSubscriptionForUser(userId, subscription)
+    if (!saved.ok) {
       return {
         ok: false,
         enabled: false,
-        message: 'Could not read push subscription keys from this browser.',
-      }
-    }
-
-    const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : null
-    const deviceLabel = getDeviceLabel()
-
-    const { error: rpcError } = await supabase.rpc('upsert_push_subscription', {
-      p_endpoint: endpoint,
-      p_p256dh: p256dh,
-      p_auth: auth,
-      p_user_agent: userAgent,
-      p_device_label: deviceLabel,
-    })
-
-    if (rpcError) {
-      // Fallback for environments where RPC hasn't been installed or is mocked via table upsert
-      const { error: upsertError } = await supabase.from('push_subscriptions').upsert(
-        {
-          user_id: userId,
-          endpoint,
-          p256dh,
-          auth,
-          user_agent: userAgent,
-          device_label: deviceLabel,
-          is_active: true,
-          last_used_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'endpoint' }
-      )
-
-      if (upsertError) {
-        return {
-          ok: false,
-          enabled: false,
-          message: upsertError.message || rpcError.message,
-        }
+        message: saved.message || 'Failed to save push subscription.',
       }
     }
 
     return {
       ok: true,
       enabled: true,
-      endpoint,
+      endpoint: saved.endpoint,
       message: 'Push notifications enabled on this device.',
     }
   } catch (err) {

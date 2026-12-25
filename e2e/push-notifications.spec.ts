@@ -13,22 +13,39 @@ async function installPushBrowserMock(
     ({ endpoint, initialPermission, initialSubscribed, vapidKey }) => {
       ;(window as unknown as Record<string, unknown>).__YK_TEST_VAPID_PUBLIC_KEY__ = vapidKey
 
-      let currentPermission: NotificationPermission = initialPermission ?? 'default'
-      let currentSub: Record<string, unknown> | null = initialSubscribed
-        ? {
+      // Persist mocked permission/subscription across reloads like a real browser does
+      const STORE_KEY = '__yk_mock_push_state__'
+      let stored: { permission?: NotificationPermission; subscribed?: boolean } = {}
+      try {
+        stored = JSON.parse(window.localStorage.getItem(STORE_KEY) || '{}')
+      } catch {
+        stored = {}
+      }
+      const persist = () => {
+        window.localStorage.setItem(
+          STORE_KEY,
+          JSON.stringify({ permission: currentPermission, subscribed: currentSub !== null })
+        )
+      }
+
+      let currentPermission: NotificationPermission =
+        stored.permission ?? initialPermission ?? 'default'
+      const makeSub = (): Record<string, unknown> => ({
+        endpoint,
+        toJSON() {
+          return {
             endpoint,
-            toJSON() {
-              return {
-                endpoint,
-                keys: { p256dh: 'mock-p256dh-key', auth: 'mock-auth-key' },
-              }
-            },
-            async unsubscribe() {
-              currentSub = null
-              return true
-            },
+            keys: { p256dh: 'mock-p256dh-key', auth: 'mock-auth-key' },
           }
-        : null
+        },
+        async unsubscribe() {
+          currentSub = null
+          persist()
+          return true
+        },
+      })
+      let currentSub: Record<string, unknown> | null =
+        (stored.subscribed ?? initialSubscribed) ? makeSub() : null
 
       Object.defineProperty(window, 'Notification', {
         configurable: true,
@@ -38,6 +55,7 @@ async function installPushBrowserMock(
           }
           static async requestPermission() {
             currentPermission = 'granted'
+            persist()
             return currentPermission
           }
         },
@@ -55,19 +73,8 @@ async function installPushBrowserMock(
             return currentSub
           },
           async subscribe() {
-            currentSub = {
-              endpoint,
-              toJSON() {
-                return {
-                  endpoint,
-                  keys: { p256dh: 'mock-p256dh-key', auth: 'mock-auth-key' },
-                }
-              },
-              async unsubscribe() {
-                currentSub = null
-                return true
-              },
-            }
+            currentSub = makeSub()
+            persist()
             return currentSub
           },
         },
@@ -214,5 +221,71 @@ test.describe('Web Push Notifications (Mobile & Laptop)', () => {
     )
     expect(sharedSub?.user_id).toBe(MOCK_WORKER_ID)
     expect(mock.tables.push_subscriptions.filter((s) => s.user_id === MOCK_ADMIN_ID).length).toBe(1)
+  })
+
+  test('restores enabled status after page refresh and reopening the notification panel without duplicate subscriptions', async ({
+    page,
+  }) => {
+    await installPushBrowserMock(page, { endpoint: 'https://push.example.test/sub/admin-persist' })
+    const mock = await installSupabaseMock(page)
+
+    await signInAs(page, 'admin')
+    await page.goto('/admin/notifications')
+    const bar = page.getByTestId('push-toggle-bar')
+    await bar.getByRole('button', { name: 'Enable Push Notifications' }).click()
+    await expect(bar).toContainText('Enabled on this device')
+
+    // Full page refresh: status restored, Enable never shown again
+    await page.reload()
+    const barAfterReload = page.getByTestId('push-toggle-bar')
+    await expect(barAfterReload).toContainText('Enabled on this device')
+    await expect(barAfterReload.getByRole('button', { name: 'Disable' })).toBeVisible()
+    await expect(barAfterReload.getByRole('button', { name: 'Send Test' })).toBeVisible()
+    await expect(
+      barAfterReload.getByRole('button', { name: 'Enable Push Notifications' })
+    ).toHaveCount(0)
+
+    // Open / close / reopen the notification panel: compact toggle stays enabled
+    const bell = page.getByRole('button', { name: /Notifications \(/ })
+    for (let i = 0; i < 2; i += 1) {
+      await bell.click()
+      const compact = page.getByTestId('push-toggle-compact')
+      await expect(compact).toContainText('Enabled on this device')
+      await expect(compact.getByRole('button', { name: 'Enable' })).toHaveCount(0)
+      await page.keyboard.press('Escape')
+    }
+
+    // Exactly one subscription row for this device
+    expect(
+      mock.tables.push_subscriptions.filter(
+        (s) => s.endpoint === 'https://push.example.test/sub/admin-persist'
+      ).length
+    ).toBe(1)
+
+    // Disable updates status, and it stays disabled after refresh
+    await barAfterReload.getByRole('button', { name: 'Disable' }).click()
+    await expect(barAfterReload).toContainText('Off on this device')
+    await page.reload()
+    await expect(page.getByTestId('push-toggle-bar')).toContainText('Off on this device')
+    expect(mock.tables.push_subscriptions.length).toBe(0)
+  })
+
+  test('re-links an existing browser subscription when the server row is missing instead of showing Off', async ({
+    page,
+  }) => {
+    await installPushBrowserMock(page, {
+      endpoint: 'https://push.example.test/sub/admin-relink',
+      initialPermission: 'granted',
+      initialSubscribed: true,
+    })
+    const mock = await installSupabaseMock(page)
+
+    await signInAs(page, 'admin')
+    await page.goto('/admin/notifications')
+    const bar = page.getByTestId('push-toggle-bar')
+    await expect(bar).toContainText('Enabled on this device')
+    await expect(bar.getByRole('button', { name: 'Enable Push Notifications' })).toHaveCount(0)
+    expect(mock.tables.push_subscriptions.length).toBe(1)
+    expect(mock.tables.push_subscriptions[0].user_id).toBe(MOCK_ADMIN_ID)
   })
 })
