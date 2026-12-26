@@ -5,6 +5,7 @@ import { useNotifications } from '../context/NotificationContext'
 import { useToast } from '../context/ToastContext'
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../components/DeleteActionButton'
+import { PushNotificationToggle } from '../components/PushNotificationToggle'
 import { formatTimestampIST } from '../lib/date'
 import {
   getNotificationMeta,
@@ -180,6 +181,8 @@ export function NotificationsPage() {
           </button>
         </div>
       </div>
+
+      <PushNotificationToggle variant="bar" />
 
       {syncMessage && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 flex items-center justify-between">

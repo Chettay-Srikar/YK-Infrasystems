@@ -162,6 +162,7 @@ export interface VisitView {
   started_at: string | null
   completed_at: string | null
   effective_status: EffectiveVisitStatus
+  scheduled_date_manual?: boolean
 }
 
 export interface VisitReport {
@@ -305,4 +306,18 @@ export interface NonAmcVisitReport {
   customer_ack_name: string | null
   customer_signature_path: string | null
   submitted_at: string
+}
+
+export interface PushSubscriptionRecord {
+  id: string
+  user_id: string
+  endpoint: string
+  p256dh: string
+  auth: string
+  user_agent: string | null
+  device_label: string | null
+  is_active: boolean
+  last_used_at: string
+  created_at: string
+  updated_at: string
 }

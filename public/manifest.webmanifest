@@ -1,0 +1,18 @@
+{
+  "name": "YK Infra Systems AMC",
+  "short_name": "YK Infra AMC",
+  "description": "YK Infra Systems AMC & Inventory Management Portal",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#02379F",
+  "icons": [
+    {
+      "src": "/yk-infra-logo.jpg",
+      "sizes": "1024x769",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

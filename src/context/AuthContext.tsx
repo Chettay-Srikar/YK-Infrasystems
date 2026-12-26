@@ -8,6 +8,7 @@ import {
 } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { deactivateCurrentDevicePushOnSignOut } from '../lib/pushNotifications'
 import type { Profile } from '../types/database'
 
 interface AuthContextValue {
@@ -163,10 +164,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null)
+    if (session?.user?.id) {
+      try {
+        await deactivateCurrentDevicePushOnSignOut(session.user.id)
+      } catch {
+        // Non-blocking: always complete sign-out even if push cleanup fails or is offline
+      }
+    }
     await supabase.auth.signOut()
     setSession(null)
     setProfile(null)
-  }, [])
+  }, [session?.user?.id])
 
   const clearAuthError = useCallback(() => {
     setAuthError(null)

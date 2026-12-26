@@ -518,8 +518,11 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
         {
           id: LINKED_MATERIAL_ID,
           name: 'Used Fuel Filter',
+          part_no: 'FF-001',
+          hsn: '84212300',
           description: 'OEM Filter',
           unit: 'nos',
+          stock_quantity: 12,
           default_price: 2500,
           is_active: true,
         },
@@ -553,15 +556,15 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
 
     // 2. Add a new material
     await page.getByRole('button', { name: '+ Add Material' }).click()
-    await page.getByLabel(/Material Name/i).fill('Air Filter Element')
-    await page.getByLabel(/Unit/i).fill('pcs')
-    await page.getByLabel(/Default Price/i).fill('850')
-    await page.getByLabel(/Description/i).fill('Kirloskar 125kVA')
+    await page.getByLabel(/Item Name/i).fill('Air Filter Element')
+    await page.getByLabel(/Available Quantity/i).fill('5')
+    await page.getByLabel(/Unit Price/i).fill('850')
+    await page.getByLabel(/Item Description/i).fill('Kirloskar 125kVA')
     await page.getByRole('button', { name: 'Save Material' }).click()
     await expect(page.locator('table').getByText('Air Filter Element')).toBeVisible()
 
-    // 3. Search by name/description/unit
-    const searchInput = page.getByPlaceholder(/Search by material name/i)
+    // 3. Search by name/description/part no/HSN
+    const searchInput = page.getByPlaceholder(/Search by item name/i)
     await searchInput.fill('Kirloskar')
     await expect(page.locator('table').getByText('Air Filter Element')).toBeVisible()
     await expect(page.locator('table').getByText('Used Fuel Filter')).toHaveCount(0)
@@ -570,7 +573,7 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
     // 4. Edit material
     const airRow = page.locator('tbody tr', { hasText: 'Air Filter Element' })
     await airRow.getByRole('button', { name: 'Edit' }).click()
-    await page.getByLabel(/Default Price/i).fill('920')
+    await page.getByLabel(/Unit Price/i).fill('920')
     await page.getByRole('button', { name: 'Update Material' }).click()
     await expect(page.locator('tbody tr', { hasText: 'Air Filter Element' })).toContainText('920.00')
 
@@ -582,7 +585,7 @@ test.describe('Delete Confirmation, Cancel Safety, Permitted Deletions & Restric
     // 6. Verify Repair Invoice quick-fill dropdown shows active new/updated material and excludes deactivated material
     await page.goto('/admin/repair-invoices/new')
     const catalogSelect = page.locator('select', { hasText: 'Custom item (enter manually)' })
-    await expect(catalogSelect).toContainText('Air Filter Element (pcs · ₹920.00)')
+    await expect(catalogSelect).toContainText('Air Filter Element (Stock: 5 · ₹920.00)')
     await expect(catalogSelect).not.toContainText('Used Fuel Filter')
 
     // 7. Reactivate Used Fuel Filter back on /admin/materials

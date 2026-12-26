@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { useNotifications } from '../context/NotificationContext'
 import { formatTimestampIST } from '../lib/date'
 import { getNotificationMeta, type NotificationTone } from '../lib/notifications'
+import { PushNotificationToggle } from './PushNotificationToggle'
 import type { NotificationRecord } from '../types/database'
 
 const TONE_BADGE_STYLES: Record<NotificationTone, string> = {
@@ -168,6 +169,7 @@ export function NotificationBell({ align = 'right' }: NotificationBellProps) {
           </div>
 
           <div className="border-t border-slate-200 px-4 py-2.5 text-center">
+            <PushNotificationToggle variant="compact" />
             <Link
               to={basePath}
               onClick={() => setOpen(false)}

@@ -88,6 +88,10 @@ export function VisitsPage() {
   const [bulkSuccess, setBulkSuccess] = useState<string | null>(null)
   const [bulkError, setBulkError] = useState<string | null>(null)
 
+  const [editingDateVisitId, setEditingDateVisitId] = useState<string | null>(null)
+  const [editingDateValue, setEditingDateValue] = useState<string>('')
+  const [savingDate, setSavingDate] = useState(false)
+
   // Sync URL params if navigated here with new query string
   useEffect(() => {
     setSearch(searchParams.get('q') ?? '')
@@ -413,6 +417,42 @@ export function VisitsPage() {
     setCompletedDate('')
     setAwaitingOnly(false)
     setSearchParams({}, { replace: true })
+  }
+
+  async function handleSaveScheduledDate(visit: VisitView) {
+    const nextDate = editingDateValue.trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      showToast('Please select a valid scheduled date.', 'error')
+      return
+    }
+    if (nextDate === visit.scheduled_date) {
+      setEditingDateVisitId(null)
+      return
+    }
+
+    setSavingDate(true)
+    const { error: updateErr } = await supabase
+      .from('visits')
+      .update({
+        scheduled_date: nextDate,
+        scheduled_date_manual: true,
+        rescheduled_from: visit.rescheduled_from ?? visit.scheduled_date,
+      })
+      .eq('id', visit.id)
+
+    setSavingDate(false)
+
+    if (updateErr) {
+      showToast(updateErr.message || 'Failed to update scheduled date.', 'error')
+      return
+    }
+
+    setEditingDateVisitId(null)
+    showToast(
+      `Visit #${visit.visit_no} scheduled date updated to ${formatIndianDate(nextDate)}.`,
+      'success'
+    )
+    void fetchData()
   }
 
   function toggleSelect(visitId: string) {
@@ -976,7 +1016,49 @@ export function VisitsPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                      {formatIndianDate(visit.scheduled_date)}
+                      {editingDateVisitId === visit.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            aria-label={`Scheduled date for Visit #${visit.visit_no}`}
+                            value={editingDateValue}
+                            disabled={savingDate}
+                            onChange={(e) => setEditingDateValue(e.target.value)}
+                            className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingDate}
+                            onClick={() => void handleSaveScheduledDate(visit)}
+                            className="rounded bg-slate-900 px-2 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            {savingDate ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingDate}
+                            onClick={() => setEditingDateVisitId(null)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-2">
+                          <span>{formatIndianDate(visit.scheduled_date)}</span>
+                          <button
+                            type="button"
+                            aria-label={`Edit scheduled date for Visit #${visit.visit_no}`}
+                            onClick={() => {
+                              setEditingDateVisitId(visit.id)
+                              setEditingDateValue(visit.scheduled_date)
+                            }}
+                            className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {cust ? (
