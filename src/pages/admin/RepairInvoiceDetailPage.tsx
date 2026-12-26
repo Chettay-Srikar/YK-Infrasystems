@@ -481,13 +481,6 @@ export function RepairInvoiceDetailPage() {
         </div>
       )}
 
-      {!company && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-          Note: Populate <code className="font-mono">company_settings</code> (id = 1) in Supabase
-          to include company letterhead, GSTIN, and bank details in the printed PDF.
-        </div>
-      )}
-
       {actionSuccess && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
           {actionSuccess}
