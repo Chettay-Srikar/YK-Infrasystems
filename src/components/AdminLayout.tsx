@@ -12,7 +12,11 @@ import { useNotifications } from '../context/NotificationContext'
 import { NotificationBell } from './NotificationBell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { RouteLoader } from './RouteLoader'
-import { YK_LOGO_PATH } from '../lib/branding'
+import {
+  YK_LOGO_NATURAL_HEIGHT,
+  YK_LOGO_NATURAL_WIDTH,
+  YK_LOGO_PATH,
+} from '../lib/branding'
 
 interface NavItemConfig {
   to: string
@@ -114,6 +118,19 @@ const navItems: NavItemConfig[] = [
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z" />
         <path strokeLinecap="round" strokeLinejoin="round" d="M14 2v6h6M8 13h8M8 17h5" />
+      </svg>
+    ),
+  },
+  {
+    to: '/admin/delivery-challans',
+    label: 'Delivery Challans',
+    end: false,
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={iconClass} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M1 3h15v13H1V3Z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M16 8h4l3 3v5h-7V8Z" />
+        <circle cx="5.5" cy="18.5" r="2.5" />
+        <circle cx="18.5" cy="18.5" r="2.5" />
       </svg>
     ),
   },
@@ -282,15 +299,21 @@ export function AdminLayout() {
       <>
         <div
           className={`border-b border-white/15 flex items-center ${
-            expanded ? 'px-4 py-4 justify-between gap-2' : 'px-2 py-4 justify-center'
+            expanded ? 'px-4 py-4 justify-between gap-2' : 'px-1 py-4 justify-center'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-9 w-9 rounded-md bg-white p-0.5 flex items-center justify-center shrink-0 select-none">
+            <div
+              className={`rounded-md bg-white flex items-center justify-center shrink-0 select-none ${
+                expanded ? 'h-9 px-1.5 py-1' : 'h-8 px-1 py-1'
+              }`}
+            >
               <img
                 src={YK_LOGO_PATH}
                 alt="YK Infra Systems"
-                className="h-full w-full object-contain"
+                width={YK_LOGO_NATURAL_WIDTH}
+                height={YK_LOGO_NATURAL_HEIGHT}
+                className="h-full w-auto max-w-none object-contain block"
               />
             </div>
             <div

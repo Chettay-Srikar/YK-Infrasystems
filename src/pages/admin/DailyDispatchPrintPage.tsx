@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import { YK_LOGO_PATH } from '../../lib/branding'
+import { getYkLogoWidthForHeight, YK_LOGO_PATH } from '../../lib/branding'
 import { formatIndianDate, formatTimestampIST, getTodayIST } from '../../lib/date'
 import type {
   AmcContractView,
@@ -261,11 +261,22 @@ export function DailyDispatchPrintPage() {
           {/* Letterhead */}
           <header className="flex items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
             <div className="flex items-start gap-3">
-              <img
-                src={company?.logo_url || YK_LOGO_PATH}
-                alt={company?.company_name || 'YK Infra Systems Logo'}
-                className="h-12 w-auto object-contain"
-              />
+              {company?.logo_url ? (
+                <img
+                  src={company.logo_url}
+                  alt={company.company_name || 'YK Infra Systems Logo'}
+                  className="h-12 w-auto object-contain"
+                />
+              ) : (
+                <img
+                  src={YK_LOGO_PATH}
+                  alt={company?.company_name || 'YK Infra Systems Logo'}
+                  width={getYkLogoWidthForHeight(44)}
+                  height={44}
+                  style={{ height: '44px', width: `${getYkLogoWidthForHeight(44)}px` }}
+                  className="object-contain block"
+                />
+              )}
               <div>
                 <h1 className="text-lg font-bold tracking-tight text-slate-900">
                   {company?.company_name || 'YK Infra Systems'}

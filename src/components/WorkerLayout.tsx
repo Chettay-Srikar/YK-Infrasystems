@@ -5,7 +5,11 @@ import { useNotifications } from '../context/NotificationContext'
 import { NotificationBell } from './NotificationBell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { RouteLoader } from './RouteLoader'
-import { YK_LOGO_PATH } from '../lib/branding'
+import {
+  YK_LOGO_NATURAL_HEIGHT,
+  YK_LOGO_NATURAL_WIDTH,
+  YK_LOGO_PATH,
+} from '../lib/branding'
 import { formatWorkerDisplayName } from '../lib/nonAmcVisits'
 
 const workerNavItems = [
@@ -24,11 +28,13 @@ export function WorkerLayout() {
       <header className="sticky top-0 z-30 bg-[#02379F] border-b border-white/15 text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-9 w-9 rounded-md bg-white p-0.5 flex items-center justify-center shrink-0 select-none">
+            <div className="h-9 rounded-md bg-white px-1.5 py-1 flex items-center justify-center shrink-0 select-none">
               <img
                 src={YK_LOGO_PATH}
                 alt="YK Infra Systems"
-                className="h-full w-full object-contain"
+                width={YK_LOGO_NATURAL_WIDTH}
+                height={YK_LOGO_NATURAL_HEIGHT}
+                className="h-full w-auto max-w-none object-contain block"
               />
             </div>
             <div className="min-w-0">

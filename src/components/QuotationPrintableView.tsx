@@ -1,6 +1,7 @@
 import type { CompanySettings, Customer, Generator, Quotation, QuotationItem } from '../types/database'
 import { buildCustomerAddressView } from '../lib/addressFormat'
 import { buildDefaultQuotationTerms, YK_COMPANY_DEFAULTS } from '../lib/ykQuotationDefaults'
+import { YKDocumentBrandHeader } from './YKDocumentBrandHeader'
 
 interface QuotationPrintableViewProps {
   quotation: Quotation
@@ -84,15 +85,6 @@ export function QuotationPrintableView({
   company,
 }: QuotationPrintableViewProps) {
   // Company header & official YK Infra Systems defaults
-  const companyName = company?.company_name?.trim() || YK_COMPANY_DEFAULTS.companyName
-  const companyPhone = company?.phone?.trim() || YK_COMPANY_DEFAULTS.phone
-  const companyGst = company?.gst_no?.trim() || YK_COMPANY_DEFAULTS.gstNo
-  const companyAddress =
-    company?.address?.trim() ||
-    `${YK_COMPANY_DEFAULTS.addressLine1}\n${YK_COMPANY_DEFAULTS.addressLine2}`
-  const dealerLine = company?.dealer_line?.trim() || YK_COMPANY_DEFAULTS.dealerLine
-
-  // Bank details (prefer company_settings when populated, fall back to official YK bank details)
   const bankAccountNo = company?.bank_account_no?.trim() || YK_COMPANY_DEFAULTS.bank.accountNo
   const bankAccountName = company?.bank_account_name?.trim() || YK_COMPANY_DEFAULTS.bank.accountName
   const bankName = company?.bank_name?.trim() || YK_COMPANY_DEFAULTS.bank.bankName
@@ -157,57 +149,7 @@ export function QuotationPrintableView({
         <thead className="print-repeat-header">
           <tr>
             <th className="border border-black p-0 text-left font-normal bg-white">
-              {/* Top Company Header Band */}
-              <div className="px-3 pt-2.5 pb-2 flex items-start justify-between gap-3">
-                {/* Upper-left Official Local Logo */}
-                <div className="shrink-0 pt-0.5">
-                  <img
-                    src={YK_COMPANY_DEFAULTS.logoPath}
-                    alt="YK Infra Systems Logo"
-                    className="h-[68px] w-auto object-contain block"
-                  />
-                </div>
-
-                {/* Center Company Name & Address Strip */}
-                <div className="flex-1 min-w-0 text-center">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 text-center">
-                      <h1
-                        className="text-[24px] sm:text-[26px] font-black italic tracking-wide text-black uppercase leading-none"
-                        style={{ textShadow: '1px 1px 0px rgba(0,0,0,0.18)' }}
-                      >
-                        {companyName}
-                      </h1>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="text-[17px] sm:text-[18px] font-extrabold tracking-tight text-[#2f6f5e] leading-none whitespace-nowrap">
-                        M: {companyPhone}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-1.5 flex flex-wrap sm:flex-nowrap items-end justify-between gap-2">
-                    <div className="flex-1 bg-[#e9f5d8] px-2.5 py-1 text-[10.5px] font-semibold text-black leading-[1.3] text-center whitespace-pre-line">
-                      {companyAddress}
-                    </div>
-                    <div className="shrink-0 text-right pb-0.5">
-                      <p className="text-[11.5px] font-semibold text-black whitespace-nowrap">
-                        GST NO : {companyGst}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Dealer & Business Designation Band */}
-              <div className="border-t border-black px-3 py-1.5 text-[11.5px] leading-[1.35] text-black">
-                <p className="font-normal">{dealerLine}</p>
-                <div className="flex justify-end pr-10 sm:pr-24">
-                  <span className="font-semibold text-black">
-                    {YK_COMPANY_DEFAULTS.businessDesignation}
-                  </span>
-                </div>
-              </div>
+              <YKDocumentBrandHeader variant="quotation" company={company} />
             </th>
           </tr>
         </thead>

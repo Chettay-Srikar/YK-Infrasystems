@@ -12,6 +12,7 @@ import {
 } from '../lib/dgPmCheckSheet'
 import { SignaturePad } from './SignaturePad'
 import { TrashIcon } from './DeleteActionButton'
+import { YK_LOGO_NATURAL_HEIGHT, YK_LOGO_NATURAL_WIDTH } from '../lib/branding'
 
 interface DgPmCheckSheetFormProps {
   value: DgPmCheckSheetData
@@ -195,7 +196,9 @@ export function DgPmCheckSheetForm({
           <img
             src={DG_PM_COMPANY_HEADER.logoPath}
             alt="YK Infra Systems Logo"
-            className="h-14 w-auto object-contain shrink-0"
+            width={YK_LOGO_NATURAL_WIDTH}
+            height={YK_LOGO_NATURAL_HEIGHT}
+            className="h-12 w-auto object-contain shrink-0"
           />
           <div className="text-center flex-1 space-y-0.5">
             <h3 className="text-lg sm:text-xl font-extrabold tracking-wide text-[#0c4a6e] uppercase">

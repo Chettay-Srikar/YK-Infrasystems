@@ -15,6 +15,8 @@ import type {
   AmcContractView,
   CompanySettings,
   Customer,
+  DeliveryChallan,
+  DeliveryChallanItem,
   Generator,
   GstType,
   InvoiceItem,
@@ -97,6 +99,7 @@ export function RepairInvoiceFormPage() {
   const isEditing = Boolean(id)
   const preselectedCustomerId = searchParams.get('customerId') ?? ''
   const preselectedVisitId = searchParams.get('visitId') ?? ''
+  const preselectedDcId = searchParams.get('fromDc') ?? ''
 
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
@@ -105,6 +108,7 @@ export function RepairInvoiceFormPage() {
   const [materials, setMaterials] = useState<Material[]>([])
   const [existingInvoice, setExistingInvoice] = useState<RepairInvoice | null>(null)
   const [nextInvoiceNoPreview, setNextInvoiceNoPreview] = useState<string>('')
+  const [prefilledDcNo, setPrefilledDcNo] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -250,7 +254,52 @@ export function RepairInvoiceFormPage() {
         }))
       )
 
-      if (preselectedVisitId) {
+      if (preselectedDcId) {
+        const [dcRes, dcItemsRes] = await Promise.all([
+          supabase.from('delivery_challans').select('*').eq('id', preselectedDcId).maybeSingle(),
+          supabase
+            .from('delivery_challan_items')
+            .select('*')
+            .eq('delivery_challan_id', preselectedDcId)
+            .order('sort_order', { ascending: true }),
+        ])
+
+        if (!dcRes.error && dcRes.data) {
+          const dc = dcRes.data as DeliveryChallan
+          const dcItems = (dcItemsRes.data ?? []) as DeliveryChallanItem[]
+          setPrefilledDcNo(dc.challan_no)
+          setCustomerId(dc.customer_id)
+          setRepairDescription(`Delivery Challan #${dc.challan_no}`)
+          const cust = loadedCustomers.find((c) => c.id === dc.customer_id)
+          if (cust) {
+            setGstType(inferGstType(cust.state))
+          }
+          if (dcItems.length > 0) {
+            setItems(
+              dcItems.map((it) => {
+                const normPart = (it.part_no ?? '').trim().toLowerCase()
+                const normDesc = it.description.trim().toLowerCase()
+                const matchedMat =
+                  (normPart
+                    ? loadedMaterials.find((m) => (m.part_no ?? '').trim().toLowerCase() === normPart)
+                    : undefined) ??
+                  loadedMaterials.find((m) => m.name.trim().toLowerCase() === normDesc)
+                return {
+                  key: crypto.randomUUID(),
+                  material_id: matchedMat?.id ?? '',
+                  name: it.description,
+                  part_no: it.part_no ?? matchedMat?.part_no ?? '',
+                  hsn: matchedMat?.hsn ?? '',
+                  description: '',
+                  quantity: String(it.quantity),
+                  unit: matchedMat?.unit || 'nos',
+                  unit_price: String(it.unit_price_mrp),
+                }
+              })
+            )
+          }
+        }
+      } else if (preselectedVisitId) {
         const targetVisit = loadedVisits.find((v) => v.id === preselectedVisitId)
         if (targetVisit) {
           const targetContract = loadedContracts.find((c) => c.id === targetVisit.contract_id)
@@ -273,7 +322,7 @@ export function RepairInvoiceFormPage() {
     }
 
     setLoading(false)
-  }, [id, isEditing, preselectedCustomerId, preselectedVisitId])
+  }, [id, isEditing, preselectedCustomerId, preselectedVisitId, preselectedDcId])
 
   useEffect(() => {
     void loadData()
@@ -697,6 +746,16 @@ export function RepairInvoiceFormPage() {
           creation. Line totals, subtotal, GST, and grand total are computed by Supabase triggers.
         </p>
       </div>
+
+      {prefilledDcNo && (
+        <div
+          data-testid="prefilled-from-dc-banner"
+          className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900"
+        >
+          Prefilled from Delivery Challan <strong>#{prefilledDcNo}</strong>. Review customer,
+          items, unit prices, and GST settings before saving.
+        </div>
+      )}
 
       {formError && (
         <div

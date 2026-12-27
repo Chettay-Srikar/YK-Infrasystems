@@ -5,6 +5,7 @@ import {
   type DgPmChecklistItemDef,
   type DgPmCheckSheetData,
 } from '../lib/dgPmCheckSheet'
+import { getYkLogoWidthForHeight } from '../lib/branding'
 
 interface DgPmCheckSheetPrintableViewProps {
   data: DgPmCheckSheetData
@@ -90,6 +91,8 @@ function renderItemColumns(item: DgPmChecklistItemDef, data: DgPmCheckSheetData)
 
 export function DgPmCheckSheetPrintableView({ data }: DgPmCheckSheetPrintableViewProps) {
   const h = data.header
+  const logoHeightPx = 42
+  const logoWidthPx = getYkLogoWidthForHeight(logoHeightPx)
 
   return (
     <article
@@ -101,7 +104,10 @@ export function DgPmCheckSheetPrintableView({ data }: DgPmCheckSheetPrintableVie
         <img
           src={DG_PM_COMPANY_HEADER.logoPath}
           alt="YK Infra Systems Logo"
-          className="h-[46px] w-auto object-contain shrink-0"
+          width={logoWidthPx}
+          height={logoHeightPx}
+          style={{ height: `${logoHeightPx}px`, width: `${logoWidthPx}px` }}
+          className="object-contain shrink-0 block"
         />
         <div className="flex-1 text-center leading-tight">
           <h1 className="text-[16px] font-extrabold tracking-wide text-[#0c4a6e] uppercase">

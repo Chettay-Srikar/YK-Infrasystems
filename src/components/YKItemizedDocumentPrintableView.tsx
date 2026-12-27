@@ -2,6 +2,7 @@ import { buildCustomerAddressView } from '../lib/addressFormat'
 import { amountToIndianWords, derivePaymentSummary, formatINR } from '../lib/currency'
 import { round2 } from '../lib/documentPricing'
 import { YK_COMPANY_DEFAULTS } from '../lib/ykQuotationDefaults'
+import { YKDocumentBrandHeader, YKDocumentLogo } from './YKDocumentBrandHeader'
 import type {
   CompanySettings,
   Customer,
@@ -168,12 +169,6 @@ export function YKItemizedDocumentPrintableView({
   paymentTermsNote,
   payments = [],
 }: YKItemizedDocumentPrintableViewProps) {
-  const companyName = company?.company_name?.trim() || YK_COMPANY_DEFAULTS.signatoryCompanyName
-  const companyAddress =
-    company?.address?.trim() ||
-    '8-3-5/4/40, FlatNo. 204, Dhanalaxmi Appartments, Street No: 4, Edaiah Nagar Colony, Hema Nagar, Boduppal, Hyderabad Pin-500 039'
-  const companyGst = company?.gst_no?.trim() || YK_COMPANY_DEFAULTS.gstNo
-
   const bankAccountNo = company?.bank_account_no?.trim() || YK_COMPANY_DEFAULTS.bank.accountNo
   const bankAccountName = company?.bank_account_name?.trim() || YK_COMPANY_DEFAULTS.bank.accountName
   const bankName = company?.bank_name?.trim() || YK_COMPANY_DEFAULTS.bank.bankName
@@ -197,6 +192,7 @@ export function YKItemizedDocumentPrintableView({
 
   const totalQty = rows.reduce((sum, r) => sum + r.qty, 0)
   const totalUnitAmount = round2(rows.reduce((sum, r) => sum + r.unitRate, 0))
+
   const taxColumnGroupTitle =
     gstType === 'inter_state'
       ? 'Tax (IGST)'
@@ -222,11 +218,7 @@ export function YKItemizedDocumentPrintableView({
                 {/* LEFT COLUMN: LOGO + SERVICE / GENERATOR METADATA */}
                 <div className="col-span-5 border-r-[1.5px] border-black flex flex-col justify-between">
                   <div className="px-2.5 pt-2 pb-1">
-                    <img
-                      src={YK_COMPANY_DEFAULTS.logoPath}
-                      alt="YK Infra Systems Logo"
-                      className="h-[58px] w-auto object-contain block"
-                    />
+                    <YKDocumentLogo heightPx={52} />
                   </div>
 
                   <table className="w-full border-collapse text-[10.5px]">
@@ -265,15 +257,7 @@ export function YKItemizedDocumentPrintableView({
 
                 {/* CENTER COLUMN: COMPANY NAME, ADDRESS & GSTIN */}
                 <div className="col-span-4 border-r-[1.5px] border-black px-2.5 py-3 flex flex-col items-center justify-center text-center">
-                  <h1 className="text-[15px] font-bold tracking-wide text-black uppercase leading-snug">
-                    {companyName}
-                  </h1>
-                  <p className="mt-1 text-[11px] font-bold text-black leading-[1.35] whitespace-pre-line">
-                    {companyAddress}
-                  </p>
-                  <p className="mt-1.5 text-[11.5px] font-bold text-black">
-                    GSTIN: {companyGst}
-                  </p>
+                  <YKDocumentBrandHeader variant="itemized-center" company={company} />
                 </div>
 
                 {/* RIGHT COLUMN: DOCUMENT NUMBER & DATES */}

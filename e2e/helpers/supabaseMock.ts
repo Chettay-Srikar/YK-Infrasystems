@@ -278,6 +278,8 @@ const MOCK_TABLES: Record<string, Record<string, unknown>[]> = {
     },
   ],
   materials: [],
+  delivery_challans: [],
+  delivery_challan_items: [],
   non_amc_visits: [],
   non_amc_visit_reports: [],
   push_subscriptions: [],
@@ -954,6 +956,15 @@ export async function installSupabaseMock(
           const price = Number(base.unit_price ?? 0)
           base.line_total = Math.round(qty * price * 100) / 100
         }
+        if (tableName === 'delivery_challans') {
+          base.created_at = base.created_at ?? new Date().toISOString()
+          base.updated_at = base.updated_at ?? new Date().toISOString()
+        }
+        if (tableName === 'delivery_challan_items') {
+          const qty = Number(base.quantity ?? 0)
+          const price = Number(base.unit_price_mrp ?? 0)
+          base.total_price = Math.round(price * qty * 100) / 100
+        }
         if (tableName === 'non_amc_visits') {
           const nextNum = (tables.non_amc_visits?.length ?? 0) + idx + 1
           base.visit_code =
@@ -1043,6 +1054,11 @@ export async function installSupabaseMock(
       tables[tableName] = currentRows.map((row) => {
         if (!matchedIds.has(String(row.id ?? ''))) return row
         const next = { ...row, ...patch }
+        if (tableName === 'delivery_challan_items') {
+          const qty = Number(next.quantity ?? 0)
+          const price = Number(next.unit_price_mrp ?? 0)
+          next.total_price = Math.round(price * qty * 100) / 100
+        }
         updatedRows.push(next)
         return next
       })

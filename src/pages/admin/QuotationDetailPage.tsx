@@ -405,6 +405,13 @@ export function QuotationDetailPage() {
               Preview / Print PDF
             </Link>
 
+            <Link
+              to={`/admin/delivery-challans/new?fromQuotation=${quotation.id}`}
+              className="rounded-md border border-[#1f348d]/40 bg-blue-50 px-4 py-2 text-sm font-medium text-[#1f348d] hover:bg-blue-100"
+            >
+              Create Delivery Challan
+            </Link>
+
             {!isApproved && (
               <Link
                 to={`/admin/quotations/${quotation.id}/edit`}

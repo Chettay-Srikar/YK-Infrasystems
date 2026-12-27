@@ -80,6 +80,24 @@ const QuotationDetailPage = lazy(() =>
 const QuotationPrintPage = lazy(() =>
   import('./pages/admin/QuotationPrintPage').then((m) => ({ default: m.QuotationPrintPage }))
 )
+const DeliveryChallansPage = lazy(() =>
+  import('./pages/admin/DeliveryChallansPage').then((m) => ({ default: m.DeliveryChallansPage }))
+)
+const DeliveryChallanFormPage = lazy(() =>
+  import('./pages/admin/DeliveryChallanFormPage').then((m) => ({
+    default: m.DeliveryChallanFormPage,
+  }))
+)
+const DeliveryChallanDetailPage = lazy(() =>
+  import('./pages/admin/DeliveryChallanDetailPage').then((m) => ({
+    default: m.DeliveryChallanDetailPage,
+  }))
+)
+const DeliveryChallanPrintPage = lazy(() =>
+  import('./pages/admin/DeliveryChallanPrintPage').then((m) => ({
+    default: m.DeliveryChallanPrintPage,
+  }))
+)
 const WorkersPage = lazy(() =>
   import('./pages/admin/WorkersPage').then((m) => ({ default: m.WorkersPage }))
 )
@@ -186,6 +204,11 @@ export default function App() {
                   <Route path="quotations/:id" element={<QuotationDetailPage />} />
                   <Route path="quotations/:id/edit" element={<QuotationEditRouterPage />} />
                   <Route path="quotations/:id/pdf" element={<QuotationPrintPage />} />
+                  <Route path="delivery-challans" element={<DeliveryChallansPage />} />
+                  <Route path="delivery-challans/new" element={<DeliveryChallanFormPage />} />
+                  <Route path="delivery-challans/:id" element={<DeliveryChallanDetailPage />} />
+                  <Route path="delivery-challans/:id/edit" element={<DeliveryChallanFormPage />} />
+                  <Route path="delivery-challans/:id/pdf" element={<DeliveryChallanPrintPage />} />
                   <Route path="workers" element={<WorkersPage />} />
                   <Route path="workers/:id" element={<WorkerDetailPage />} />
                   <Route path="repair-invoices" element={<RepairInvoicesPage />} />

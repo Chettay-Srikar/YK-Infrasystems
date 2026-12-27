@@ -45,16 +45,22 @@ export async function deleteCustomerSafely(
   customerId: string,
   customerName: string
 ): Promise<SafeDeleteResult> {
-  const [genRes, contractRes, quoteRes, invRes, payRes] = await Promise.all([
+  const [genRes, contractRes, quoteRes, dcRes, invRes, payRes] = await Promise.all([
     supabase.from('generators').select('id').eq('customer_id', customerId),
     supabase.from('amc_contracts').select('id').eq('customer_id', customerId),
     supabase.from('quotations').select('id').eq('customer_id', customerId),
+    supabase.from('delivery_challans').select('id').eq('customer_id', customerId),
     supabase.from('repair_invoices').select('id').eq('customer_id', customerId),
     supabase.from('payments').select('id').eq('customer_id', customerId),
   ])
 
   const queryErr =
-    genRes.error || contractRes.error || quoteRes.error || invRes.error || payRes.error
+    genRes.error ||
+    contractRes.error ||
+    quoteRes.error ||
+    dcRes.error ||
+    invRes.error ||
+    payRes.error
   if (queryErr) {
     return {
       ok: false,
@@ -71,6 +77,9 @@ export async function deleteCustomerSafely(
   }
   if ((quoteRes.data?.length ?? 0) > 0) {
     depParts.push(formatPlural(quoteRes.data!.length, 'quotation'))
+  }
+  if ((dcRes.data?.length ?? 0) > 0) {
+    depParts.push(formatPlural(dcRes.data!.length, 'delivery challan'))
   }
   if ((invRes.data?.length ?? 0) > 0) {
     depParts.push(formatPlural(invRes.data!.length, 'repair invoice'))
@@ -528,4 +537,16 @@ export async function deleteNotificationSafely(
   }
 
   return { ok: true, message: 'Notification deleted.' }
+}
+
+export async function deleteDeliveryChallanSafely(
+  challanId: string,
+  challanNo: string
+): Promise<SafeDeleteResult> {
+  const label = `Delivery Challan #${challanNo}`
+  const { error } = await supabase.from('delivery_challans').delete().eq('id', challanId)
+  if (error) {
+    return { ok: false, message: formatDeleteDbError(error, 'delivery challan') }
+  }
+  return { ok: true, message: `${label} deleted successfully.` }
 }

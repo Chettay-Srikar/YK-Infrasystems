@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { YK_LOGO_PATH } from '../lib/branding'
+import {
+  YK_LOGO_NATURAL_HEIGHT,
+  YK_LOGO_NATURAL_WIDTH,
+  YK_LOGO_PATH,
+} from '../lib/branding'
 
 export function LoginPage() {
   const { session, profile, loading, authError, clearAuthError, signIn } = useAuth()
@@ -50,7 +54,9 @@ export function LoginPage() {
           <img
             src={YK_LOGO_PATH}
             alt="YK Infra Systems Logo"
-            className="h-20 sm:h-24 w-auto object-contain select-none"
+            width={YK_LOGO_NATURAL_WIDTH}
+            height={YK_LOGO_NATURAL_HEIGHT}
+            className="h-16 sm:h-20 w-auto object-contain select-none"
           />
           <h1 className="mt-4 text-xl sm:text-2xl font-bold tracking-[0.08em] text-slate-900 uppercase">
             YK INFRA SYSTEMS

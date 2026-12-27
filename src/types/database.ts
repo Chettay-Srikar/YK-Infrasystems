@@ -321,3 +321,30 @@ export interface PushSubscriptionRecord {
   created_at: string
   updated_at: string
 }
+
+export interface DeliveryChallan {
+  id: string
+  challan_no: string
+  challan_date: string
+  customer_id: string
+  recipient_name: string
+  recipient_address: string
+  recipient_gstin: string | null
+  your_ref: string | null
+  note: string
+  signature_data_url: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface DeliveryChallanItem {
+  id: string
+  delivery_challan_id: string
+  sort_order: number
+  part_no: string | null
+  description: string
+  unit_price_mrp: number
+  quantity: number
+  total_price: number | null
+}
