@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { derivePaymentSummary, formatINR } from '../../lib/currency'
 import {
   daysSinceDate,
@@ -125,7 +126,7 @@ export function PaymentsPage() {
       setPayments((payRes.data ?? []) as Payment[])
       setInvoices((invRes.data ?? []) as RepairInvoice[])
       setContracts((contractRes.data ?? []) as AmcContractView[])
-      setCustomers((custRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
       setGenerators((genRes.data ?? []) as Generator[])
       setProfiles((profRes.data ?? []) as Profile[])
     }

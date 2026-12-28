@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { getTodayIST } from '../../lib/date'
 import { toInclusiveUnitPrice } from '../../lib/documentPricing'
 import {
@@ -119,7 +120,7 @@ export function DeliveryChallanFormPage() {
       return
     }
 
-    const loadedCustomers = (custRes.data ?? []) as Customer[]
+    const loadedCustomers = sortCustomersBySerial((custRes.data ?? []) as Customer[])
     const loadedMaterials = (matRes.data ?? []) as Material[]
     setCustomers(loadedCustomers)
     setMaterials(loadedMaterials)

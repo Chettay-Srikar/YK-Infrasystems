@@ -145,6 +145,12 @@ export const ACTIVE_NON_AMC_STATUSES: readonly NonAmcVisitStatus[] = [
   'under_admin_review',
 ]
 
+export function isAmcBreakdownVisit(
+  visit: Pick<NonAmcVisit, 'contract_id'> | null | undefined
+): boolean {
+  return Boolean(visit?.contract_id)
+}
+
 export function isActiveNonAmcVisit(visit: Pick<NonAmcVisit, 'status'>): boolean {
   const normalized = String(visit.status ?? '')
     .trim()
@@ -217,10 +223,11 @@ export async function createWorkerNonAmcVisitNotification(params: {
   visitId: string
   visitCode: string
   customerName: string
-  complaint: string
+  complaint?: string | null
   scheduledDate: string
   scheduledTime?: string | null
   kind: 'assigned' | 'reassigned'
+  isAmcBreakdown?: boolean
 }): Promise<void> {
   const type =
     params.kind === 'reassigned' ? 'non_amc_visit_reassigned' : 'non_amc_visit_assigned'
@@ -237,13 +244,22 @@ export async function createWorkerNonAmcVisitNotification(params: {
   if (existing && existing.length > 0) return
 
   const timeSuffix = params.scheduledTime ? ` at ${params.scheduledTime}` : ''
-  const complaintPreview =
-    params.complaint.length > 100 ? `${params.complaint.slice(0, 97)}...` : params.complaint
+  const rawComplaint = (params.complaint ?? '').trim()
+  const complaintPreview = rawComplaint
+    ? rawComplaint.length > 100
+      ? `${rawComplaint.slice(0, 97)}...`
+      : rawComplaint
+    : 'Emergency breakdown attendance required'
+
+  const isBreakdown =
+    params.isAmcBreakdown || params.visitCode.toUpperCase().startsWith('BD-AMC-')
 
   await supabase.from('notifications').insert({
     user_id: params.workerId,
     type,
-    title: `URGENT Non-AMC Visit Assigned: ${params.customerName}`,
+    title: isBreakdown
+      ? `URGENT AMC Breakdown Assigned: ${params.customerName}`
+      : `URGENT Non-AMC Visit Assigned: ${params.customerName}`,
     body: `${params.visitCode} · ${complaintPreview} · Scheduled: ${formatIndianDate(params.scheduledDate)}${timeSuffix}.`,
     link,
   })

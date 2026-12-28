@@ -51,11 +51,12 @@ test.describe('Non-AMC Visits Management Module (Refined UI, Sync & Sidebar)', (
     )
     const opsIdx = navLabels.indexOf('Service Operations')
     expect(opsIdx).toBe(4)
-    expect(navLabels.slice(opsIdx, opsIdx + 9)).toEqual([
+    expect(navLabels.slice(opsIdx, opsIdx + 10)).toEqual([
       'Service Operations',
       'Non-AMC Visits',
       'AMC Visits',
       'Quotations',
+      'Delivery Challans',
       'Repair Invoices',
       'Materials & Spare Parts',
       'Payments',

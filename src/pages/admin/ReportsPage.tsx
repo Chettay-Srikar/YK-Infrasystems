@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import {
   formatIndianDate,
   getCurrentMonthIST,
@@ -124,7 +125,7 @@ export function ReportsPage() {
           'Failed to load report data.'
       )
     } else {
-      setCustomers((custRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
       setGenerators((genRes.data ?? []) as Generator[])
       setContracts((contractRes.data ?? []) as AmcContractView[])
       setVisits((visitRes.data ?? []) as VisitView[])

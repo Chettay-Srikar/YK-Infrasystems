@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { formatINR } from '../../lib/currency'
 import { toInclusiveUnitPrice, toPreGstUnitPrice } from '../../lib/documentPricing'
 import { encodeInvoiceItemDescription, parseInvoiceItemMeta } from '../../lib/invoiceItemMeta'
@@ -170,7 +171,7 @@ export function RepairInvoiceFormPage() {
       return
     }
 
-    const loadedCustomers = (custRes.data ?? []) as Customer[]
+    const loadedCustomers = sortCustomersBySerial((custRes.data ?? []) as Customer[])
     const loadedGenerators = (genRes.data ?? []) as Generator[]
     const loadedContracts = (contractRes.data ?? []) as AmcContractView[]
     const loadedVisits = (visitRes.data ?? []) as VisitView[]

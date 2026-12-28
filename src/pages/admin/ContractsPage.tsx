@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { formatINR } from '../../lib/currency'
 import { exportToCSV } from '../../lib/csv'
 import { daysSinceDate, formatIndianDate, getTodayIST } from '../../lib/date'
@@ -112,7 +113,7 @@ export function ContractsPage() {
       setContracts([])
     } else {
       setContracts((contractsRes.data ?? []) as AmcContractView[])
-      setCustomers((customersRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((customersRes.data ?? []) as Customer[]))
       setGenerators((generatorsRes.data ?? []) as Generator[])
       setVisits((visitsRes.data ?? []) as VisitView[])
       setQuotations((quotationsRes.data ?? []) as Quotation[])

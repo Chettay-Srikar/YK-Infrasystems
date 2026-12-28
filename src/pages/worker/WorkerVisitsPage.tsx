@@ -462,12 +462,16 @@ export function WorkerVisitsPage() {
                           <>
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                                isActiveUrgent
-                                  ? 'bg-red-600 text-white'
-                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                item.visitCode.startsWith('BD-AMC-')
+                                  ? 'bg-orange-600 text-white'
+                                  : isActiveUrgent
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
                               }`}
                             >
-                              Non-AMC
+                              {item.visitCode.startsWith('BD-AMC-')
+                                ? 'Emergency Breakdown'
+                                : 'Non-AMC'}
                             </span>
                             <span className="text-xs font-semibold text-slate-700">
                               {item.visitCode}
@@ -515,7 +519,11 @@ export function WorkerVisitsPage() {
                     </div>
                     {isNonAmc && item.priority && isActiveUrgent && (
                       <div className="sm:col-span-2 text-xs font-medium text-red-700">
-                        {formatNonAmcPriorityLabel(item.priority)}
+                        {item.visitCode.startsWith('BD-AMC-')
+                          ? item.priority === 'urgent'
+                            ? 'URGENT — AMC-BREAKDOWN'
+                            : `${item.priority.toUpperCase()} — AMC-BREAKDOWN`
+                          : formatNonAmcPriorityLabel(item.priority)}
                       </div>
                     )}
                   </dl>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { formatWorkerDisplayName, subscribeNonAmcVisitsUpdated } from '../../lib/nonAmcVisits'
 import { addDaysYmd, getTodayIST, toISTDateString } from '../../lib/date'
 import type {
@@ -122,7 +123,7 @@ export function ServiceOperationsPage() {
     } else {
       setVisits((visitsRes.data ?? []) as VisitView[])
       setContracts((contractsRes.data ?? []) as AmcContractView[])
-      setCustomers((customersRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((customersRes.data ?? []) as Customer[]))
       setGenerators((generatorsRes.data ?? []) as Generator[])
       setWorkers((workersRes.data ?? []) as Profile[])
       setReports((reportsRes.data ?? []) as VisitReport[])

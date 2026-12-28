@@ -34,6 +34,13 @@ interface UrgentNonAmcItem {
   report: NonAmcVisitReport | null
 }
 
+interface AmcBreakdownSummary {
+  pending: number
+  inProgress: number
+  reportsSubmitted: number
+  completed: number
+}
+
 interface DashboardMetrics {
   totalContracts: number
   activeContracts: number
@@ -51,6 +58,13 @@ export function DashboardPage() {
   const { profile, user, loading: authLoading } = useAuth()
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null)
   const [urgentNonAmcVisits, setUrgentNonAmcVisits] = useState<UrgentNonAmcItem[]>([])
+  const [urgentAmcBreakdowns, setUrgentAmcBreakdowns] = useState<UrgentNonAmcItem[]>([])
+  const [amcBreakdownStats, setAmcBreakdownStats] = useState<AmcBreakdownSummary>({
+    pending: 0,
+    inProgress: 0,
+    reportsSubmitted: 0,
+    completed: 0,
+  })
   const [lowStockMaterials, setLowStockMaterials] = useState<
     Pick<Material, 'id' | 'name' | 'part_no' | 'stock_quantity' | 'is_active'>[]
   >([])
@@ -182,9 +196,11 @@ export function DashboardPage() {
           ])
         )
 
-        const activeUrgent = sortNonAmcVisitsByUrgency(
-          ((nonAmcRes.data ?? []) as NonAmcVisit[]).filter(isActiveNonAmcVisit)
-        ).map((visit) => ({
+        const allUrgentRaw = (nonAmcRes.data ?? []) as NonAmcVisit[]
+        const pureNonAmc = allUrgentRaw.filter((v) => !v.contract_id)
+        const amcBreakdowns = allUrgentRaw.filter((v) => Boolean(v.contract_id))
+
+        const toUrgentItem = (visit: NonAmcVisit): UrgentNonAmcItem => ({
           visit,
           customerName: custMap.get(visit.customer_id) || 'Customer',
           generatorLabel: formatGeneratorLabel(
@@ -194,12 +210,33 @@ export function DashboardPage() {
             ? workerMap.get(visit.assigned_worker_id) ?? null
             : null,
           report: reportMap.get(visit.id) ?? null,
-        }))
+        })
+
+        const activeUrgent = sortNonAmcVisitsByUrgency(
+          pureNonAmc.filter(isActiveNonAmcVisit)
+        ).map(toUrgentItem)
+
+        const activeBreakdowns = sortNonAmcVisitsByUrgency(
+          amcBreakdowns.filter(isActiveNonAmcVisit)
+        ).map(toUrgentItem)
 
         setUrgentNonAmcVisits(activeUrgent)
+        setUrgentAmcBreakdowns(activeBreakdowns)
+        setAmcBreakdownStats({
+          pending: amcBreakdowns.filter(
+            (v) => v.status === 'scheduled' || v.status === 'assigned'
+          ).length,
+          inProgress: amcBreakdowns.filter((v) => v.status === 'in_progress').length,
+          reportsSubmitted: amcBreakdowns.filter(
+            (v) => v.status === 'report_submitted' || v.status === 'under_admin_review'
+          ).length,
+          completed: amcBreakdowns.filter((v) => v.status === 'completed').length,
+        })
         setNonAmcError(null)
       } else {
         setUrgentNonAmcVisits([])
+        setUrgentAmcBreakdowns([])
+        setAmcBreakdownStats({ pending: 0, inProgress: 0, reportsSubmitted: 0, completed: 0 })
         if (nonAmcRes.error) {
           setNonAmcError(nonAmcRes.error.message || 'Failed to load Non-AMC visits.')
         }
@@ -286,6 +323,172 @@ export function DashboardPage() {
         </div>
       ) : metrics ? (
         <div className="space-y-6">
+          {/* AMC EMERGENCY BREAKDOWN VISITS SUMMARY & URGENT QUEUE */}
+          <section
+            data-testid="admin-amc-breakdown-section"
+            className="space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+                AMC Emergency Breakdown Visits
+              </h3>
+              <Link
+                to="/admin/visits?type=breakdown"
+                className="text-xs font-medium text-red-700 hover:text-red-900 underline"
+              >
+                View All AMC Breakdowns →
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <Link
+                to="/admin/visits?type=breakdown"
+                className="block rounded-lg border border-orange-200 bg-white p-4 hover:border-orange-300"
+              >
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Pending AMC Breakdowns
+                </p>
+                <p
+                  data-testid="kpi-amc-bd-pending"
+                  className="mt-1.5 text-2xl font-semibold text-red-700"
+                >
+                  {amcBreakdownStats.pending}
+                </p>
+              </Link>
+
+              <Link
+                to="/admin/visits?type=breakdown"
+                className="block rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300"
+              >
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  In Progress Breakdowns
+                </p>
+                <p
+                  data-testid="kpi-amc-bd-in-progress"
+                  className="mt-1.5 text-2xl font-semibold text-amber-700"
+                >
+                  {amcBreakdownStats.inProgress}
+                </p>
+              </Link>
+
+              <Link
+                to="/admin/visits?type=breakdown"
+                className="block rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300"
+              >
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Breakdown Reports Submitted
+                </p>
+                <p
+                  data-testid="kpi-amc-bd-submitted"
+                  className="mt-1.5 text-2xl font-semibold text-blue-700"
+                >
+                  {amcBreakdownStats.reportsSubmitted}
+                </p>
+              </Link>
+
+              <Link
+                to="/admin/visits?type=breakdown"
+                className="block rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300"
+              >
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                  Completed AMC Breakdowns
+                </p>
+                <p
+                  data-testid="kpi-amc-bd-completed"
+                  className="mt-1.5 text-2xl font-semibold text-emerald-700"
+                >
+                  {amcBreakdownStats.completed}
+                </p>
+              </Link>
+            </div>
+
+            {urgentAmcBreakdowns.length > 0 && (
+              <div
+                data-testid="admin-urgent-amc-breakdown-queue"
+                className="rounded-lg border-2 border-orange-300 bg-orange-50/50 p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex h-2.5 w-2.5 rounded-full bg-orange-600" aria-hidden="true" />
+                    <h4 className="text-sm font-bold uppercase tracking-wide text-orange-900">
+                      URGENT AMC BREAKDOWN QUEUE ({urgentAmcBreakdowns.length})
+                    </h4>
+                  </div>
+                  <Link
+                    to="/admin/visits?type=breakdown"
+                    className="text-xs font-semibold text-orange-900 hover:underline"
+                  >
+                    Manage in AMC Visits →
+                  </Link>
+                </div>
+
+                <div className="space-y-2.5">
+                  {urgentAmcBreakdowns.map(
+                    ({ visit, customerName, generatorLabel, workerName, report }) => (
+                      <div
+                        key={visit.id}
+                        className="rounded-md border border-orange-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">
+                              {visit.visit_code}
+                            </span>
+                            <span className="rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                              Emergency Breakdown
+                            </span>
+                            <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                              {visit.priority.toUpperCase()}
+                            </span>
+                            <StatusBadge status={visit.status} />
+                          </div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {customerName}{' '}
+                            <span className="font-normal text-slate-500">· {generatorLabel}</span>
+                          </p>
+                          {visit.complaint_description && (
+                            <p className="text-xs text-slate-700 line-clamp-2">
+                              {visit.complaint_description}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                            <span>
+                              Worker:{' '}
+                              <strong className={workerName ? 'text-slate-800' : 'text-amber-700'}>
+                                {workerName || 'Unassigned'}
+                              </strong>
+                            </span>
+                            <span>
+                              Scheduled: {formatIndianDate(visit.scheduled_date)}
+                              {visit.scheduled_time ? ` · ${visit.scheduled_time}` : ''}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {report && (
+                            <Link
+                              to={`/admin/non-amc-visits/${visit.id}/pdf`}
+                              className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              Breakdown FSR PDF ({report.fsr_no})
+                            </Link>
+                          )}
+                          <Link
+                            to={`/admin/non-amc-visits/${visit.id}`}
+                            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            View Visit
+                          </Link>
+                        </div>
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* PRIORITY 1: URGENT NON-AMC VISITS (Rendered ONLY when at least one active Non-AMC visit exists) */}
           {nonAmcError && (
             <div className="flex items-center justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-4 py-2.5 text-xs text-red-700">

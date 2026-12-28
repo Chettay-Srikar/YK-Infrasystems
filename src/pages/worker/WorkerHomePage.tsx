@@ -207,17 +207,18 @@ export function WorkerHomePage() {
         </div>
       ) : (
         <>
-          {/* PRIORITY 1: MY URGENT NON-AMC VISITS (Always Above AMC Visits) */}
-          {activeNonAmcVisits.length > 0 && (
+          {/* PRIORITY 1A: MY URGENT AMC-BREAKDOWN VISITS */}
+          {activeNonAmcVisits.some((nav) => Boolean(nav.contract_id)) && (
             <section
-              data-testid="worker-urgent-non-amc-section"
+              data-testid="worker-urgent-amc-breakdown-section"
               className="rounded-lg border-2 border-red-200 bg-red-50/50 p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
                   <h3 className="text-sm font-bold uppercase tracking-wide text-red-800">
-                    MY URGENT NON-AMC VISITS ({activeNonAmcVisits.length})
+                    MY URGENT AMC-BREAKDOWN VISITS (
+                    {activeNonAmcVisits.filter((nav) => Boolean(nav.contract_id)).length})
                   </h3>
                 </div>
                 <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
@@ -226,57 +227,143 @@ export function WorkerHomePage() {
               </div>
 
               <div className="space-y-3">
-                {activeNonAmcVisits.map((nav) => {
-                  const cust = customerMap.get(nav.customer_id)
-                  const gen = nav.generator_id ? generatorMap.get(nav.generator_id) ?? null : null
-                  return (
-                    <Link
-                      key={nav.id}
-                      to={`/worker/non-amc-visits/${nav.id}`}
-                      className="block rounded-lg border border-red-200 bg-white p-4 hover:border-red-400 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                              URGENT
-                            </span>
-                            <span className="text-xs font-semibold text-slate-700">
-                              {nav.visit_code}
-                            </span>
+                {activeNonAmcVisits
+                  .filter((nav) => Boolean(nav.contract_id))
+                  .map((nav) => {
+                    const cust = customerMap.get(nav.customer_id)
+                    const gen = nav.generator_id ? generatorMap.get(nav.generator_id) ?? null : null
+                    return (
+                      <Link
+                        key={nav.id}
+                        to={`/worker/non-amc-visits/${nav.id}`}
+                        className="block rounded-lg border border-red-200 bg-white p-4 hover:border-red-400 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                                Emergency Breakdown
+                              </span>
+                              <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                                URGENT
+                              </span>
+                              <span className="text-xs font-semibold text-slate-700">
+                                {nav.visit_code}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-base font-semibold text-slate-900">
+                              {cust?.name || 'Customer'}
+                            </p>
+                            {cust?.phone && (
+                              <p className="text-xs text-slate-600">Phone: {cust.phone}</p>
+                            )}
                           </div>
-                          <p className="mt-1 text-base font-semibold text-slate-900">
-                            {cust?.name || 'Customer'}
-                          </p>
-                          {cust?.phone && (
-                            <p className="text-xs text-slate-600">Phone: {cust.phone}</p>
-                          )}
+                          <StatusBadge status={nav.status} />
                         </div>
-                        <StatusBadge status={nav.status} />
-                      </div>
 
-                      <p className="text-sm text-slate-800 font-medium line-clamp-2">
-                        {nav.complaint_description}
-                      </p>
+                        {nav.complaint_description && (
+                          <p className="text-sm text-slate-800 font-medium line-clamp-2">
+                            {nav.complaint_description}
+                          </p>
+                        )}
 
-                      <div className="text-xs text-slate-600 space-y-0.5">
-                        <p>Generator: {formatGeneratorLabel(gen)}</p>
-                        <p>
-                          Site:{' '}
-                          {nav.site_address ||
-                            cust?.site_location ||
-                            cust?.address ||
-                            'Not specified'}
-                        </p>
-                        <p className="font-medium text-slate-700">
-                          Scheduled: {formatIndianDate(nav.scheduled_date)}
-                          {nav.scheduled_time ? ` · ${nav.scheduled_time}` : ''} ·{' '}
-                          {formatNonAmcPriorityLabel(nav.priority)}
-                        </p>
-                      </div>
-                    </Link>
-                  )
-                })}
+                        <div className="text-xs text-slate-600 space-y-0.5">
+                          <p>Generator: {formatGeneratorLabel(gen)}</p>
+                          <p>
+                            Site:{' '}
+                            {nav.site_address ||
+                              cust?.site_location ||
+                              cust?.address ||
+                              'Not specified'}
+                          </p>
+                          <p className="font-medium text-slate-700">
+                            Scheduled: {formatIndianDate(nav.scheduled_date)}
+                            {nav.scheduled_time ? ` · ${nav.scheduled_time}` : ''} · URGENT —
+                            AMC-BREAKDOWN
+                          </p>
+                        </div>
+                      </Link>
+                    )
+                  })}
+              </div>
+            </section>
+          )}
+
+          {/* PRIORITY 1B: MY URGENT NON-AMC VISITS (Always Above Regular AMC Visits) */}
+          {activeNonAmcVisits.some((nav) => !nav.contract_id) && (
+            <section
+              data-testid="worker-urgent-non-amc-section"
+              className="rounded-lg border-2 border-red-200 bg-red-50/50 p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-red-800">
+                    MY URGENT NON-AMC VISITS (
+                    {activeNonAmcVisits.filter((nav) => !nav.contract_id).length})
+                  </h3>
+                </div>
+                <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  URGENT
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {activeNonAmcVisits
+                  .filter((nav) => !nav.contract_id)
+                  .map((nav) => {
+                    const cust = customerMap.get(nav.customer_id)
+                    const gen = nav.generator_id ? generatorMap.get(nav.generator_id) ?? null : null
+                    return (
+                      <Link
+                        key={nav.id}
+                        to={`/worker/non-amc-visits/${nav.id}`}
+                        className="block rounded-lg border border-red-200 bg-white p-4 hover:border-red-400 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                                URGENT
+                              </span>
+                              <span className="text-xs font-semibold text-slate-700">
+                                {nav.visit_code}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-base font-semibold text-slate-900">
+                              {cust?.name || 'Customer'}
+                            </p>
+                            {cust?.phone && (
+                              <p className="text-xs text-slate-600">Phone: {cust.phone}</p>
+                            )}
+                          </div>
+                          <StatusBadge status={nav.status} />
+                        </div>
+
+                        {nav.complaint_description && (
+                          <p className="text-sm text-slate-800 font-medium line-clamp-2">
+                            {nav.complaint_description}
+                          </p>
+                        )}
+
+                        <div className="text-xs text-slate-600 space-y-0.5">
+                          <p>Generator: {formatGeneratorLabel(gen)}</p>
+                          <p>
+                            Site:{' '}
+                            {nav.site_address ||
+                              cust?.site_location ||
+                              cust?.address ||
+                              'Not specified'}
+                          </p>
+                          <p className="font-medium text-slate-700">
+                            Scheduled: {formatIndianDate(nav.scheduled_date)}
+                            {nav.scheduled_time ? ` · ${nav.scheduled_time}` : ''} ·{' '}
+                            {formatNonAmcPriorityLabel(nav.priority)}
+                          </p>
+                        </div>
+                      </Link>
+                    )
+                  })}
               </div>
             </section>
           )}

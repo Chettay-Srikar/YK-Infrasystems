@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import type { Customer, Generator, Quotation, QuotationStatus, QuotationType } from '../../types/database'
 import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
@@ -70,7 +71,7 @@ export function QuotationsPage() {
       setQuotations([])
     } else {
       setQuotations((qRes.data ?? []) as Quotation[])
-      setCustomers((custRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
       setGenerators((genRes.data ?? []) as Generator[])
     }
 

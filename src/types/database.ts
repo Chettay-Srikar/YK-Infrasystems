@@ -276,9 +276,10 @@ export interface NonAmcVisit {
   id: string
   visit_code: string
   customer_id: string
+  contract_id?: string | null
   generator_id: string | null
   assigned_worker_id: string | null
-  complaint_description: string
+  complaint_description: string | null
   site_address: string | null
   scheduled_date: string
   scheduled_time: string | null

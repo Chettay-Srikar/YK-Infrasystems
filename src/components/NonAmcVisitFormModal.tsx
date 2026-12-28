@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { sortCustomersBySerial } from '../lib/customerSort'
 import { getTodayIST } from '../lib/date'
 import {
   NON_AMC_VISIT_TYPES,
@@ -107,7 +108,7 @@ export function NonAmcVisitFormModal({ visit, onClose, onSaved }: NonAmcVisitFor
           'Failed to load scheduling options.'
       )
     } else {
-      setCustomers((custRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
       setGenerators((genRes.data ?? []) as Generator[])
       setWorkers((workerRes.data ?? []) as Profile[])
       setQuotations((quoteRes.data ?? []) as Quotation[])

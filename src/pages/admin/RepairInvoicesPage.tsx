@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { derivePaymentSummary, formatINR } from '../../lib/currency'
 import type {
   Customer,
@@ -106,7 +107,7 @@ export function RepairInvoicesPage() {
       }
 
       setInvoices(loadedInvoices)
-      setCustomers((custRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
       setGenerators((genRes.data ?? []) as Generator[])
       setVisits(loadedVisits)
       setPayments((payRes.data ?? []) as Payment[])

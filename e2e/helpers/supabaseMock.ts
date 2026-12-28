@@ -966,9 +966,20 @@ export async function installSupabaseMock(
           base.total_price = Math.round(price * qty * 100) / 100
         }
         if (tableName === 'non_amc_visits') {
-          const nextNum = (tables.non_amc_visits?.length ?? 0) + idx + 1
-          base.visit_code =
-            base.visit_code ?? `NAMC-${String(nextNum).padStart(3, '0')}/26-27`
+          if (base.contract_id) {
+            const existingBdCount = (tables.non_amc_visits ?? []).filter((r) =>
+              Boolean(r.contract_id)
+            ).length
+            const nextBd = existingBdCount + idx + 1
+            base.visit_code = `BD-AMC-${String(nextBd).padStart(3, '0')}`
+          } else {
+            const existingNamcCount = (tables.non_amc_visits ?? []).filter(
+              (r) => !r.contract_id
+            ).length
+            const nextNum = existingNamcCount + idx + 1
+            base.visit_code =
+              base.visit_code ?? `NAMC-${String(nextNum).padStart(3, '0')}/26-27`
+          }
           base.priority = base.priority ?? 'urgent'
           base.created_at = base.created_at ?? new Date().toISOString()
           base.updated_at = base.updated_at ?? new Date().toISOString()

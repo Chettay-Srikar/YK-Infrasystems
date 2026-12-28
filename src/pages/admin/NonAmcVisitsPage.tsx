@@ -96,7 +96,7 @@ export function NonAmcVisitsPage() {
       return
     }
 
-    setVisits((visitsRes.data ?? []) as NonAmcVisit[])
+    setVisits(((visitsRes.data ?? []) as NonAmcVisit[]).filter((v) => !v.contract_id))
     setCustomers((customersRes.data ?? []) as Customer[])
     setGenerators((generatorsRes.data ?? []) as Generator[])
     setWorkers((workersRes.data ?? []) as Profile[])

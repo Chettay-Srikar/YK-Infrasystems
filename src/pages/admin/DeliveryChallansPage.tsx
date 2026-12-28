@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { formatDcDate } from '../../lib/deliveryChallan'
 import { deleteDeliveryChallanSafely } from '../../lib/safeDelete'
 import type { Customer, DeliveryChallan } from '../../types/database'
@@ -50,7 +51,9 @@ export function DeliveryChallansPage() {
       setChallans([])
     } else {
       setChallans((dcRes.data ?? []) as DeliveryChallan[])
-      setCustomers((custRes.data ?? []) as Pick<Customer, 'id' | 'name' | 'customer_code'>[])
+      setCustomers(
+        sortCustomersBySerial((custRes.data ?? []) as Pick<Customer, 'id' | 'name' | 'customer_code'>[])
+      )
       const counts = new Map<string, number>()
       for (const row of (itemsRes.data ?? []) as Array<{ delivery_challan_id: string }>) {
         counts.set(row.delivery_challan_id, (counts.get(row.delivery_challan_id) ?? 0) + 1)

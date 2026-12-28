@@ -10,13 +10,17 @@ import {
   subscribeNonAmcVisitsUpdated,
 } from '../../lib/nonAmcVisits'
 import { parseDgPmCheckSheet } from '../../lib/dgPmCheckSheet'
+import { parseAmcBreakdownFsr } from '../../lib/amcBreakdownFsr'
 import { StatusBadge } from '../../components/StatusBadge'
 import { DgPmCheckSheetForm } from '../../components/DgPmCheckSheetForm'
+import { AmcBreakdownFsrForm } from '../../components/AmcBreakdownFsrForm'
 import { NonAmcVisitFormModal } from '../../components/NonAmcVisitFormModal'
 import { ReassignNonAmcWorkerModal } from '../../components/ReassignNonAmcWorkerModal'
 import { useNotifications } from '../../context/NotificationContext'
 import { useToast } from '../../context/ToastContext'
 import type {
+  AmcContractView,
+  CompanySettings,
   Customer,
   Generator,
   NonAmcVisit,
@@ -33,6 +37,8 @@ export function NonAmcVisitDetailPage() {
   const { refresh: refreshNotifications } = useNotifications()
 
   const [visit, setVisit] = useState<NonAmcVisit | null>(null)
+  const [contract, setContract] = useState<Pick<AmcContractView, 'id' | 'contract_no' | 'effective_status'> | null>(null)
+  const [company, setCompany] = useState<CompanySettings | null>(null)
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [generator, setGenerator] = useState<Generator | null>(null)
   const [worker, setWorker] = useState<Profile | null>(null)
@@ -80,7 +86,7 @@ export function NonAmcVisitDetailPage() {
     const v = visitData as NonAmcVisit
     setVisit(v)
 
-    const [custRes, genRes, workerRes, reportRes, quoteRes, invRes] = await Promise.all([
+    const [custRes, genRes, workerRes, reportRes, quoteRes, invRes, contractRes, companyRes] = await Promise.all([
       supabase.from('customers').select('*').eq('id', v.customer_id).maybeSingle(),
       v.generator_id
         ? supabase.from('generators').select('*').eq('id', v.generator_id).maybeSingle()
@@ -111,6 +117,14 @@ export function NonAmcVisitDetailPage() {
           .eq('id', v.invoice_id)
           .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      v.contract_id
+        ? supabase
+          .from('v_contracts')
+          .select('id, contract_no, effective_status')
+          .eq('id', v.contract_id)
+          .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      supabase.from('company_settings').select('*').eq('id', 1).maybeSingle(),
     ])
 
     setCustomer((custRes.data as Customer | null) ?? null)
@@ -119,6 +133,11 @@ export function NonAmcVisitDetailPage() {
     setReport((reportRes.data as NonAmcVisitReport | null) ?? null)
     setQuotation((quoteRes.data as Quotation | null) ?? null)
     setInvoice((invRes.data as RepairInvoice | null) ?? null)
+    setContract(
+      (contractRes.data as Pick<AmcContractView, 'id' | 'contract_no' | 'effective_status'> | null) ??
+        null
+    )
+    setCompany((companyRes.data as CompanySettings | null) ?? null)
     setLoading(false)
   }, [id])
 
@@ -198,7 +217,9 @@ export function NonAmcVisitDetailPage() {
     )
   }
 
-  const parsedCheckSheet = report ? parseDgPmCheckSheet(report.activities) : null
+  const isAmcBreakdown = Boolean(visit.contract_id)
+  const parsedBreakdownFsr = report ? parseAmcBreakdownFsr(report.activities) : null
+  const parsedCheckSheet = report && !parsedBreakdownFsr ? parseDgPmCheckSheet(report.activities) : null
   const isLocked = visit.status === 'completed' || visit.status === 'cancelled'
   const customerAddress = customer
     ? [customer.address, customer.state, customer.pincode].filter(Boolean).join(', ')
@@ -207,16 +228,32 @@ export function NonAmcVisitDetailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/admin/non-amc-visits" className="text-sm text-slate-600 hover:text-slate-900">
-          ← Back to Non-AMC Visits
+        <Link
+          to={isAmcBreakdown ? '/admin/visits' : '/admin/non-amc-visits'}
+          className="text-sm text-slate-600 hover:text-slate-900"
+        >
+          ← Back to {isAmcBreakdown ? 'AMC Visits' : 'Non-AMC Visits'}
         </Link>
         <div className="mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-semibold text-slate-900">{visit.visit_code}</h2>
+            {isAmcBreakdown && (
+              <span className="inline-flex items-center rounded-md border border-orange-300 bg-orange-100 px-2 py-0.5 text-xs font-bold text-orange-900">
+                Emergency Breakdown
+              </span>
+            )}
             <span className="inline-flex items-center rounded-md border border-red-700 bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
-              {formatNonAmcPriorityLabel(visit.priority)}
+              {isAmcBreakdown ? 'URGENT — AMC BREAKDOWN' : formatNonAmcPriorityLabel(visit.priority)}
             </span>
             <StatusBadge status={visit.status} />
+            {contract && (
+              <Link
+                to={`/admin/contracts/${contract.id}`}
+                className="text-xs font-semibold text-[#02379F] hover:underline"
+              >
+                Contract: {contract.contract_no}
+              </Link>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -318,7 +355,11 @@ export function NonAmcVisitDetailPage() {
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Priority</dt>
             <dd className="mt-1 font-semibold text-red-700">
-              {formatNonAmcPriorityLabel(visit.priority)}
+              {isAmcBreakdown
+                ? visit.priority === 'urgent'
+                  ? 'URGENT — AMC-BREAKDOWN'
+                  : `${visit.priority.toUpperCase()} — AMC-BREAKDOWN`
+                : formatNonAmcPriorityLabel(visit.priority)}
             </dd>
           </div>
           <div>
@@ -468,7 +509,9 @@ export function NonAmcVisitDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-slate-900">
-              Field Service Report (FSR) / DG PM Check Sheet
+              {isAmcBreakdown
+                ? 'Breakdown Field Service Report (Field Service Job Card)'
+                : 'Field Service Report (FSR) / DG PM Check Sheet'}
             </h3>
             {report && (
               <p className="text-xs text-slate-500">
@@ -477,12 +520,12 @@ export function NonAmcVisitDetailPage() {
               </p>
             )}
           </div>
-          {report && parsedCheckSheet && (
+          {report && (parsedCheckSheet || parsedBreakdownFsr) && (
             <Link
               to={`/admin/non-amc-visits/${visit.id}/pdf`}
               className="rounded-md bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
             >
-              Preview / Download FSR PDF
+              {parsedBreakdownFsr ? 'Preview / Download Breakdown FSR PDF' : 'Preview / Download FSR PDF'}
             </Link>
           )}
         </div>
@@ -505,7 +548,10 @@ export function NonAmcVisitDetailPage() {
                   Customer Acknowledgement
                 </dt>
                 <dd className="mt-1 text-slate-900">
-                  {parsedCheckSheet?.customerRepName || report.customer_ack_name || '—'}
+                  {parsedBreakdownFsr?.customerRepName ||
+                    parsedCheckSheet?.customerRepName ||
+                    report.customer_ack_name ||
+                    '—'}
                 </dd>
               </div>
               <div>
@@ -518,9 +564,16 @@ export function NonAmcVisitDetailPage() {
               </div>
             </dl>
 
-            {parsedCheckSheet && (
-              <DgPmCheckSheetForm value={parsedCheckSheet} onChange={() => { }} readOnly />
-            )}
+            {parsedBreakdownFsr ? (
+              <AmcBreakdownFsrForm
+                value={parsedBreakdownFsr}
+                company={company}
+                onChange={() => {}}
+                readOnly
+              />
+            ) : parsedCheckSheet ? (
+              <DgPmCheckSheetForm value={parsedCheckSheet} onChange={() => {}} readOnly />
+            ) : null}
           </div>
         )}
       </section>

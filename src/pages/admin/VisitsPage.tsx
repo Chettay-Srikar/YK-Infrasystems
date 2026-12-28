@@ -8,6 +8,8 @@ import type {
   Customer,
   EffectiveVisitStatus,
   Generator,
+  NonAmcVisit,
+  NonAmcVisitReport,
   Profile,
   VisitReport,
   VisitStatus,
@@ -17,15 +19,22 @@ import { StatusBadge, formatStatusLabel } from '../../components/StatusBadge'
 import { PaginationBar } from '../../components/PaginationBar'
 import { ConfirmDeleteModal } from '../../components/ConfirmDeleteModal'
 import { DeleteActionButton } from '../../components/DeleteActionButton'
+import { AmcBreakdownVisitModal } from '../../components/AmcBreakdownVisitModal'
 import {
   AdminVisitStatusModal,
   type AdminVisitStatusMode,
 } from '../../components/AdminVisitStatusModal'
 import { VisitStatusToggle } from '../../components/VisitStatusToggle'
+import { NonAmcVisitStatusToggle } from '../../components/NonAmcVisitStatusToggle'
+import { sortCustomersBySerial } from '../../lib/customerSort'
 import { extractNotCompletedReason, isNotCompletedVisit } from '../../lib/adminVisitStatus'
 import { deleteVisitSafely, getVisitDeleteRestriction } from '../../lib/safeDelete'
 import { useToast } from '../../context/ToastContext'
-import { formatWorkerDisplayName, subscribeNonAmcVisitsUpdated } from '../../lib/nonAmcVisits'
+import {
+  emitNonAmcVisitsUpdated,
+  formatWorkerDisplayName,
+  subscribeNonAmcVisitsUpdated,
+} from '../../lib/nonAmcVisits'
 import {
   evaluateVisitReport,
   exportOperationsVisitsCSV,
@@ -50,6 +59,18 @@ export function VisitsPage() {
   const { showToast } = useToast()
 
   const [visits, setVisits] = useState<VisitView[]>([])
+  const [breakdownVisits, setBreakdownVisits] = useState<NonAmcVisit[]>([])
+  const [breakdownReports, setBreakdownReports] = useState<NonAmcVisitReport[]>([])
+  const [breakdownModalOpen, setBreakdownModalOpen] = useState(false)
+  const [deleteBreakdownTarget, setDeleteBreakdownTarget] = useState<NonAmcVisit | null>(null)
+  const [deletingBreakdown, setDeletingBreakdown] = useState(false)
+  const [breakdownToggleTarget, setBreakdownToggleTarget] = useState<{
+    visit: NonAmcVisit
+    mode: 'complete' | 'not_completed'
+  } | null>(null)
+  const [breakdownToggleRemarks, setBreakdownToggleRemarks] = useState('')
+  const [breakdownToggling, setBreakdownToggling] = useState(false)
+  const [breakdownToggleError, setBreakdownToggleError] = useState<string | null>(null)
   const [contracts, setContracts] = useState<AmcContractView[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [generators, setGenerators] = useState<Generator[]>([])
@@ -76,6 +97,7 @@ export function VisitsPage() {
   const [workerFilter, setWorkerFilter] = useState(() => searchParams.get('worker') ?? '')
   const [dateFrom, setDateFrom] = useState(() => searchParams.get('dateFrom') ?? '')
   const [dateTo, setDateTo] = useState(() => searchParams.get('dateTo') ?? '')
+  const [visitTypeFilter, setVisitTypeFilter] = useState(() => searchParams.get('type') ?? '')
   const [completedDate, setCompletedDate] = useState(() => searchParams.get('completedDate') ?? '')
   const [awaitingOnly, setAwaitingOnly] = useState(() => searchParams.get('awaiting') === '1')
   const [currentPage, setCurrentPage] = useState(1)
@@ -102,6 +124,7 @@ export function VisitsPage() {
     setWorkerFilter(searchParams.get('worker') ?? '')
     setDateFrom(searchParams.get('dateFrom') ?? '')
     setDateTo(searchParams.get('dateTo') ?? '')
+    setVisitTypeFilter(searchParams.get('type') ?? '')
     setCompletedDate(searchParams.get('completedDate') ?? '')
     setAwaitingOnly(searchParams.get('awaiting') === '1')
   }, [searchParams])
@@ -125,8 +148,17 @@ export function VisitsPage() {
     setLoading(true)
     setError(null)
 
-    const [visitsRes, contractsRes, customersRes, generatorsRes, workersRes, reportsRes, invRes] =
-      await Promise.all([
+    const [
+      visitsRes,
+      contractsRes,
+      customersRes,
+      generatorsRes,
+      workersRes,
+      reportsRes,
+      invRes,
+      breakdownRes,
+      breakdownReportsRes,
+    ] = await Promise.all([
         supabase
           .from('v_visits')
           .select('*')
@@ -151,6 +183,12 @@ export function VisitsPage() {
           .order('full_name', { ascending: true }),
         supabase.from('visit_reports').select('*'),
         supabase.from('repair_invoices').select('visit_id').not('visit_id', 'is', null),
+        supabase
+          .from('non_amc_visits')
+          .select('*')
+          .order('scheduled_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabase.from('non_amc_visit_reports').select('*'),
       ])
 
     if (
@@ -173,8 +211,18 @@ export function VisitsPage() {
       setVisits([])
     } else {
       setVisits((visitsRes.data ?? []) as VisitView[])
+      setBreakdownVisits(
+        !breakdownRes.error && breakdownRes.data
+          ? ((breakdownRes.data as NonAmcVisit[]).filter((v) => Boolean(v.contract_id)))
+          : []
+      )
+      setBreakdownReports(
+        !breakdownReportsRes.error && breakdownReportsRes.data
+          ? (breakdownReportsRes.data as NonAmcVisitReport[])
+          : []
+      )
       setContracts((contractsRes.data ?? []) as AmcContractView[])
-      setCustomers((customersRes.data ?? []) as Customer[])
+      setCustomers(sortCustomersBySerial((customersRes.data ?? []) as Customer[]))
       setGenerators((generatorsRes.data ?? []) as Generator[])
       setWorkers((workersRes.data ?? []) as Profile[])
       setReports((reportsRes.data ?? []) as VisitReport[])
@@ -247,6 +295,7 @@ export function VisitsPage() {
   }, [generators, customerFilter])
 
   const filteredVisits = useMemo(() => {
+    if (visitTypeFilter === 'breakdown') return []
     const q = search.trim().toLowerCase()
 
     return enrichedVisits.filter((item) => {
@@ -298,10 +347,89 @@ export function VisitsPage() {
     })
   }, [
     enrichedVisits,
+    visitTypeFilter,
     search,
     statusFilter,
     awaitingOnly,
     completedDate,
+    customerFilter,
+    generatorFilter,
+    contractFilter,
+    workerFilter,
+    dateFrom,
+    dateTo,
+  ])
+
+  const filteredBreakdowns = useMemo(() => {
+    if (visitTypeFilter === 'regular') return []
+    const q = search.trim().toLowerCase()
+    const contractMap = new Map(contracts.map((c) => [c.id, c]))
+    const customerMap = new Map(customers.map((c) => [c.id, c]))
+    const generatorMap = new Map(generators.map((g) => [g.id, g]))
+    const workerMap = new Map(workers.map((w) => [w.id, w]))
+    const reportMap = new Map(breakdownReports.map((r) => [r.non_amc_visit_id, r]))
+
+    return breakdownVisits
+      .map((v) => ({
+        visit: v,
+        contract: v.contract_id ? contractMap.get(v.contract_id) ?? null : null,
+        customer: customerMap.get(v.customer_id) ?? null,
+        generator: v.generator_id ? generatorMap.get(v.generator_id) ?? null : null,
+        worker: v.assigned_worker_id ? workerMap.get(v.assigned_worker_id) ?? null : null,
+        report: reportMap.get(v.id) ?? null,
+      }))
+      .filter(({ visit: v, contract, customer: cust, generator: gen, worker }) => {
+        if (statusFilter === 'not_completed') {
+          if (v.status === 'completed' || v.status === 'cancelled') return false
+        } else if (statusFilter === 'pending') {
+          if (v.status !== 'scheduled' && v.status !== 'assigned') return false
+        } else if (statusFilter && v.status !== statusFilter) {
+          return false
+        }
+        if (awaitingOnly && (v.status === 'completed' || v.status === 'cancelled')) return false
+        if (customerFilter && v.customer_id !== customerFilter) return false
+        if (generatorFilter && v.generator_id !== generatorFilter) return false
+        if (contractFilter && v.contract_id !== contractFilter) return false
+        if (workerFilter === '__unassigned__' && v.assigned_worker_id !== null) return false
+        if (
+          workerFilter &&
+          workerFilter !== '__unassigned__' &&
+          v.assigned_worker_id !== workerFilter
+        ) {
+          return false
+        }
+        if (dateFrom && v.scheduled_date < dateFrom) return false
+        if (dateTo && v.scheduled_date > dateTo) return false
+        if (q) {
+          const fields = [
+            v.visit_code,
+            'emergency breakdown',
+            v.complaint_description,
+            v.scheduled_date,
+            v.status,
+            contract?.contract_no,
+            cust?.name,
+            cust?.customer_code,
+            gen?.manufacturer,
+            gen?.model,
+            gen?.serial_number,
+            worker?.full_name,
+          ]
+          if (!fields.some((f) => f && f.toLowerCase().includes(q))) return false
+        }
+        return true
+      })
+  }, [
+    breakdownVisits,
+    breakdownReports,
+    contracts,
+    customers,
+    generators,
+    workers,
+    visitTypeFilter,
+    search,
+    statusFilter,
+    awaitingOnly,
     customerFilter,
     generatorFilter,
     contractFilter,
@@ -603,6 +731,81 @@ export function VisitsPage() {
     void fetchData()
   }
 
+  async function handleConfirmDeleteBreakdown() {
+    if (!deleteBreakdownTarget || deletingBreakdown) return
+    setDeletingBreakdown(true)
+    const { error: delErr } = await supabase
+      .from('non_amc_visits')
+      .delete()
+      .eq('id', deleteBreakdownTarget.id)
+    setDeletingBreakdown(false)
+    if (delErr) {
+      showToast(delErr.message || 'Failed to delete AMC breakdown visit.', 'error')
+      return
+    }
+    const code = deleteBreakdownTarget.visit_code
+    setDeleteBreakdownTarget(null)
+    emitNonAmcVisitsUpdated()
+    showToast(`AMC Breakdown Visit ${code} deleted.`, 'success')
+    void fetchData()
+  }
+
+  async function handleConfirmBreakdownToggle() {
+    if (!breakdownToggleTarget || breakdownToggling) return
+    setBreakdownToggling(true)
+    setBreakdownToggleError(null)
+
+    const { visit: bdVisit, mode } = breakdownToggleTarget
+    const nextStatus = mode === 'complete' ? 'completed' : 'assigned'
+    const nextPayload: Record<string, unknown> = {
+      status: nextStatus,
+      completed_at: mode === 'complete' ? new Date().toISOString() : null,
+    }
+    if (breakdownToggleRemarks.trim()) {
+      nextPayload.admin_remarks = breakdownToggleRemarks.trim()
+    }
+
+    const { data, error: updErr } = await supabase
+      .from('non_amc_visits')
+      .update(nextPayload)
+      .eq('id', bdVisit.id)
+      .select('id, status, completed_at, admin_remarks')
+      .maybeSingle()
+
+    setBreakdownToggling(false)
+
+    if (updErr || !data) {
+      const msg = updErr?.message || 'Failed to update AMC breakdown visit status.'
+      setBreakdownToggleError(msg)
+      showToast(msg, 'error')
+      return
+    }
+
+    const persisted = data as Pick<NonAmcVisit, 'id' | 'status' | 'completed_at' | 'admin_remarks'>
+    setBreakdownVisits((prev) =>
+      prev.map((row) =>
+        row.id === persisted.id
+          ? {
+              ...row,
+              status: persisted.status,
+              completed_at: persisted.completed_at,
+              admin_remarks: persisted.admin_remarks,
+            }
+          : row
+      )
+    )
+    setBreakdownToggleTarget(null)
+    setBreakdownToggleRemarks('')
+    emitNonAmcVisitsUpdated()
+    showToast(
+      mode === 'complete'
+        ? `${bdVisit.visit_code} marked as Completed.`
+        : `${bdVisit.visit_code} marked as Not Completed.`,
+      'success'
+    )
+    void fetchData()
+  }
+
   const allEligibleSelected =
     eligibleFilteredVisits.length > 0 &&
     eligibleFilteredVisits.every((item) => selectedIdSet.has(item.visit.id))
@@ -628,12 +831,14 @@ export function VisitsPage() {
           >
             Export CSV ({filteredVisits.length})
           </button>
-          <Link
-            to="/admin/service-operations"
-            className="rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          <button
+            type="button"
+            data-testid="schedule-amc-breakdown-btn"
+            onClick={() => setBreakdownModalOpen(true)}
+            className="rounded-md bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 cursor-pointer"
           >
-            Service Operations Board →
-          </Link>
+            + Schedule AMC Breakdown
+          </button>
         </div>
       </div>
 
@@ -762,6 +967,24 @@ export function VisitsPage() {
               }}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
             />
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <label htmlFor="visit_type_filter">Visit type:</label>
+            <select
+              id="visit_type_filter"
+              aria-label="Filter by visit type"
+              value={visitTypeFilter}
+              onChange={(e) => {
+                setVisitTypeFilter(e.target.value)
+                updateUrlParams({ type: e.target.value || null })
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+            >
+              <option value="">All Visit Types</option>
+              <option value="regular">Regular AMC</option>
+              <option value="breakdown">Emergency Breakdown</option>
+            </select>
           </div>
 
           <button
@@ -951,13 +1174,13 @@ export function VisitsPage() {
             Retry
           </button>
         </div>
-      ) : visits.length === 0 ? (
+      ) : visits.length === 0 && breakdownVisits.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
           <p className="text-sm text-slate-600">
-            No visits found. Generate visits from an AMC Contract detail page.
+            No visits found. Generate visits from an AMC Contract detail page or schedule an AMC Breakdown.
           </p>
         </div>
-      ) : filteredVisits.length === 0 ? (
+      ) : filteredVisits.length === 0 && filteredBreakdowns.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center">
           <p className="text-sm text-slate-600">No visits match the selected filters.</p>
         </div>
@@ -987,6 +1210,107 @@ export function VisitsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
+              {safePage === 1 &&
+                filteredBreakdowns.map(({ visit: bd, contract, customer: cust, generator: gen, worker, report }) => (
+                  <tr
+                    key={`bd-${bd.id}`}
+                    data-testid={`amc-breakdown-row-${bd.visit_code}`}
+                    className="bg-orange-50/40 hover:bg-orange-50/80"
+                  >
+                    <td className="px-4 py-3">
+                      <span
+                        title="AMC Emergency Breakdown"
+                        className="inline-block h-2.5 w-2.5 rounded-full bg-red-600"
+                      />
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="flex flex-col gap-1">
+                        <Link
+                          to={`/admin/non-amc-visits/${bd.id}`}
+                          className="font-bold text-slate-900 underline decoration-orange-400 hover:decoration-slate-900"
+                        >
+                          {bd.visit_code}
+                        </Link>
+                        <div className="flex items-center gap-1">
+                          <span className="inline-flex items-center rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                            Emergency Breakdown
+                          </span>
+                          <span className="inline-flex items-center rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                            {bd.priority.toUpperCase()}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                      <span>{formatIndianDate(bd.scheduled_date)}</span>
+                      {bd.scheduled_time && (
+                        <span className="block text-xs text-slate-500">{bd.scheduled_time}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      {cust ? (
+                        <Link to={`/admin/customers/${cust.id}`} className="hover:underline">
+                          {cust.name}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{formatGeneratorLabel(gen)}</td>
+                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                      {contract ? (
+                        <Link to={`/admin/contracts/${contract.id}`} className="hover:underline">
+                          {contract.contract_no}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {worker ? formatWorkerDisplayName(worker) : 'Unassigned'}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={bd.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-3">
+                        <NonAmcVisitStatusToggle
+                          visit={bd}
+                          disabled={breakdownToggling}
+                          onRequestComplete={() => {
+                            setBreakdownToggleError(null)
+                            setBreakdownToggleRemarks('')
+                            setBreakdownToggleTarget({ visit: bd, mode: 'complete' })
+                          }}
+                          onRequestNotCompleted={() => {
+                            setBreakdownToggleError(null)
+                            setBreakdownToggleRemarks('')
+                            setBreakdownToggleTarget({ visit: bd, mode: 'not_completed' })
+                          }}
+                        />
+                        {report && (
+                          <Link
+                            to={`/admin/non-amc-visits/${bd.id}/pdf`}
+                            className="text-xs font-semibold text-emerald-700 hover:underline"
+                          >
+                            PDF
+                          </Link>
+                        )}
+                        <Link
+                          to={`/admin/non-amc-visits/${bd.id}`}
+                          className="text-slate-700 hover:text-slate-900 font-medium"
+                        >
+                          View
+                        </Link>
+                        <DeleteActionButton
+                          recordLabel={`AMC Breakdown ${bd.visit_code}`}
+                          onClick={() => setDeleteBreakdownTarget(bd)}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+
               {pagedVisits.map((item) => {
                 const { visit, contract, customer: cust, generator: gen, worker } = item
                 const isCompleted = visit.status === 'completed'
@@ -1237,6 +1561,96 @@ export function VisitsPage() {
           showToast(message, 'success')
           void fetchData()
         }}
+      />
+
+      {breakdownModalOpen && (
+        <AmcBreakdownVisitModal
+          onClose={() => setBreakdownModalOpen(false)}
+          onSaved={(_saved, message) => {
+            setBreakdownModalOpen(false)
+            showToast(message, 'success')
+            void fetchData()
+          }}
+        />
+      )}
+
+      {breakdownToggleTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-lg p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">
+              {breakdownToggleTarget.mode === 'complete'
+                ? `Mark ${breakdownToggleTarget.visit.visit_code} as Completed?`
+                : `Mark ${breakdownToggleTarget.visit.visit_code} as Not Completed?`}
+            </h3>
+            <p className="text-sm text-slate-600">
+              {breakdownToggleTarget.mode === 'complete'
+                ? `Confirm marking ${breakdownToggleTarget.visit.visit_code} as Completed. This removes it from active urgent queues on both Admin and Worker dashboards.`
+                : `Confirm marking ${breakdownToggleTarget.visit.visit_code} as Not Completed. It will return to active status.`}
+            </p>
+            <div>
+              <label
+                htmlFor="amc-bd-toggle-remarks"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                {breakdownToggleTarget.mode === 'complete'
+                  ? 'Completion Remarks (Optional)'
+                  : 'Reason / Remarks (Optional)'}
+              </label>
+              <textarea
+                id="amc-bd-toggle-remarks"
+                rows={2}
+                value={breakdownToggleRemarks}
+                onChange={(e) => setBreakdownToggleRemarks(e.target.value)}
+                disabled={breakdownToggling}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+              />
+            </div>
+            {breakdownToggleError && (
+              <p className="text-xs text-red-600">{breakdownToggleError}</p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={breakdownToggling}
+                onClick={() => setBreakdownToggleTarget(null)}
+                className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={breakdownToggling}
+                onClick={() => void handleConfirmBreakdownToggle()}
+                className={
+                  breakdownToggleTarget.mode === 'complete'
+                    ? 'rounded-md bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 cursor-pointer'
+                    : 'rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer'
+                }
+              >
+                {breakdownToggling
+                  ? 'Updating...'
+                  : breakdownToggleTarget.mode === 'complete'
+                    ? 'Confirm Completed'
+                    : 'Confirm Not Completed'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteBreakdownTarget)}
+        recordName={
+          deleteBreakdownTarget ? `AMC Breakdown ${deleteBreakdownTarget.visit_code}` : 'Breakdown Visit'
+        }
+        recordDetails={
+          deleteBreakdownTarget
+            ? `Scheduled: ${formatIndianDate(deleteBreakdownTarget.scheduled_date)}${deleteBreakdownTarget.scheduled_time ? ` · ${deleteBreakdownTarget.scheduled_time}` : ''}`
+            : null
+        }
+        deleting={deletingBreakdown}
+        onCancel={() => setDeleteBreakdownTarget(null)}
+        onConfirm={() => void handleConfirmDeleteBreakdown()}
       />
 
       <ConfirmDeleteModal

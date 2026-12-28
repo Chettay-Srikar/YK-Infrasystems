@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { sortCustomersBySerial } from '../lib/customerSort'
 import { formatWorkerDisplayName } from '../lib/nonAmcVisits'
 import type {
   AmcContractView,
@@ -114,7 +115,7 @@ export function ContractFormModal({
             'Failed to load form options.'
         )
       } else {
-        setCustomers((custRes.data ?? []) as Customer[])
+        setCustomers(sortCustomersBySerial((custRes.data ?? []) as Customer[]))
         setGenerators((genRes.data ?? []) as Generator[])
         setWorkers((workerRes.data ?? []) as Profile[])
       }
